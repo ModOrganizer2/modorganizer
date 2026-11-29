@@ -679,7 +679,7 @@ bool ModListSortProxy::sourceIsByPriorityProxy() const
   const auto* grouping = qobject_cast<QtGroupingProxy*>(sourceModel());
   return qobject_cast<ModListByPriorityProxy*>(sourceModel()) ||
          qobject_cast<ModListFolderProxy*>(grouping ? grouping->sourceModel()
-                                                  : sourceModel());
+                                                    : sourceModel());
 }
 
 bool ModListSortProxy::canDropMimeData(const QMimeData* data, Qt::DropAction action,

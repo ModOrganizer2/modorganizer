@@ -1,11 +1,11 @@
 #include "modlistfolderproxy.h"
 
-#include <algorithm>
-#include <cstdlib>
-#include <limits>
 #include <QFont>
 #include <QMimeData>
 #include <QUuid>
+#include <algorithm>
+#include <cstdlib>
+#include <limits>
 #include <report.h>
 
 #include "modlist.h"
@@ -15,7 +15,7 @@
 
 namespace
 {
-  const auto FolderMime = QStringLiteral("application/x-mo2-mod-list-folders");
+const auto FolderMime = QStringLiteral("application/x-mo2-mod-list-folders");
 }
 
 ModListFolderProxy::ModListFolderProxy(OrganizerCore& core, QObject* parent)
@@ -62,7 +62,8 @@ void ModListFolderProxy::setSourceModel(QAbstractItemModel* model)
             &ModListFolderProxy::rebuild);
     connect(model, &QAbstractItemModel::rowsInserted, this,
             &ModListFolderProxy::rebuild);
-    connect(model, &QAbstractItemModel::rowsRemoved, this, &ModListFolderProxy::rebuild);
+    connect(model, &QAbstractItemModel::rowsRemoved, this,
+            &ModListFolderProxy::rebuild);
     connect(model, &QAbstractItemModel::dataChanged, this,
             &ModListFolderProxy::sourceDataChanged);
   }
@@ -87,9 +88,9 @@ void ModListFolderProxy::buildTree()
     return;
   }
 
-  const bool ascending = m_order == Qt::AscendingOrder;
+  const bool ascending       = m_order == Qt::AscendingOrder;
   const bool groupSeparators = sourceModel() != m_modList;
-  const auto priorityKey = [ascending](int priority) {
+  const auto priorityKey     = [ascending](int priority) {
     return ascending ? priority : -priority - 1;
   };
   const auto& priorities = m_profile->getAllIndexesByPriority();
@@ -118,30 +119,30 @@ void ModListFolderProxy::buildTree()
   // Initialize real rows before assigning parents, because an explicit separator
   // can come after its children in the underlying order (e.g. in reverse sorting).
   for (const auto& [priority, mod] : priorities) {
-    auto& item    = m_modNodes[mod];
-    item.mod      = static_cast<int>(mod);
-    item.position = priorityKey(priority);
+    auto& item      = m_modNodes[mod];
+    item.mod        = static_cast<int>(mod);
+    item.position   = priorityKey(priority);
     const auto info = ModInfo::getByIndex(mod);
     if (info->isOverwrite()) {
-      item.position = ascending ? std::numeric_limits<int>::max()
-                                : std::numeric_limits<int>::min();
+      item.position =
+          ascending ? std::numeric_limits<int>::max() : std::numeric_limits<int>::min();
     } else if (info->isBackup() && groupSeparators) {
-      item.position = ascending ? std::numeric_limits<int>::min()
-                                : std::numeric_limits<int>::max();
+      item.position =
+          ascending ? std::numeric_limits<int>::min() : std::numeric_limits<int>::max();
     }
   }
 
   Node* outsideSeparator = nullptr;
-  const auto add = [&](const auto& entry) {
+  const auto add         = [&](const auto& entry) {
     const auto mod  = entry.second;
     const auto info = ModInfo::getByIndex(mod);
     auto* item      = &m_modNodes[mod];
     const auto name = info->internalName();
-    auto* folder = info->hasAutomaticPriority() ? nullptr : owners.value(name);
-    Node* parent = &m_root;
+    auto* folder    = info->hasAutomaticPriority() ? nullptr : owners.value(name);
+    Node* parent    = &m_root;
     if (folder) {
-      outsideSeparator = nullptr;
-      parent = folder;
+      outsideSeparator     = nullptr;
+      parent               = folder;
       const auto separator = separators.value(name);
       if (!info->isSeparator() && !separator.isEmpty() &&
           owners.value(separator) == folder) {
@@ -223,7 +224,8 @@ QModelIndex ModListFolderProxy::mapToSource(const QModelIndex& proxy) const
   return sourceIndex(node(proxy)->mod, proxy.column());
 }
 
-QModelIndex ModListFolderProxy::index(int row, int column, const QModelIndex& parent) const
+QModelIndex ModListFolderProxy::index(int row, int column,
+                                      const QModelIndex& parent) const
 {
   if (!hasIndex(row, column, parent)) {
     return {};
@@ -251,7 +253,7 @@ int ModListFolderProxy::columnCount(const QModelIndex&) const
 }
 
 QVariant ModListFolderProxy::headerData(int section, Qt::Orientation orientation,
-                                       int role) const
+                                        int role) const
 {
   // Horizontal sections are unchanged, even if the first row is a virtual folder.
   if (orientation == Qt::Horizontal) {
@@ -272,8 +274,8 @@ QVariant ModListFolderProxy::data(const QModelIndex& index, int role) const
   if (role == FolderIdRole) {
     return item->folderId;
   }
-  const auto folder = std::ranges::find(m_folders, item->folderId,
-                                        &ModListFolders::Folder::id);
+  const auto folder =
+      std::ranges::find(m_folders, item->folderId, &ModListFolders::Folder::id);
   if ((role == Qt::DisplayRole || role == Qt::EditRole) &&
       index.column() == ModList::COL_NAME) {
     return folder->name;
@@ -300,11 +302,11 @@ QModelIndex ModListFolderProxy::buddy(const QModelIndex& index) const
 {
   // A virtual folder has its own editor and no corresponding source row.
   return index.isValid() && node(index)->isFolder() ? index
-                                                   : QAbstractProxyModel::buddy(index);
+                                                    : QAbstractProxyModel::buddy(index);
 }
 
 bool ModListFolderProxy::setData(const QModelIndex& index, const QVariant& value,
-                                int role)
+                                 int role)
 {
   if (index.isValid() && node(index)->isFolder()) {
     return role == Qt::EditRole && index.column() == ModList::COL_NAME &&
@@ -338,8 +340,8 @@ void ModListFolderProxy::sourceDataChanged(const QModelIndex& first,
       const auto mapped = mapFromSource(first.sibling(row, 0));
       if (mapped.isValid()) {
         const auto* item = node(mapped);
-        emit dataChanged(nodeIndex(item, first.column()), nodeIndex(item, last.column()),
-                         roles);
+        emit dataChanged(nodeIndex(item, first.column()),
+                         nodeIndex(item, last.column()), roles);
       }
     }
   } else {
@@ -347,8 +349,8 @@ void ModListFolderProxy::sourceDataChanged(const QModelIndex& first,
     // parents. Each emitted range must have a single parent in this tree.
     for (const auto& item : m_modNodes) {
       if (item.parent) {
-        emit dataChanged(nodeIndex(&item, first.column()), nodeIndex(&item, last.column()),
-                         roles);
+        emit dataChanged(nodeIndex(&item, first.column()),
+                         nodeIndex(&item, last.column()), roles);
       }
     }
   }
@@ -390,16 +392,16 @@ QString ModListFolderProxy::createFolder(const QString& name, const QModelIndex&
   while (item && item->parent != &m_root) {
     item = item->parent;
   }
-  const int row = item ? item->row : static_cast<int>(m_root.children.size());
+  const int row   = item ? item->row : static_cast<int>(m_root.children.size());
   folder.position = sourceModel() ? insertionPriority(&m_root, row)
-                                 : m_order == Qt::AscendingOrder
-                                       ? static_cast<int>(m_profile->numMods())
-                                       : 0;
+                    : m_order == Qt::AscendingOrder
+                        ? static_cast<int>(m_profile->numMods())
+                        : 0;
 
   auto folders = m_folders;
-  auto pos = item && item->isFolder()
-                 ? std::ranges::find(folders, item->folderId, &ModListFolders::Folder::id)
-                 : folders.end();
+  auto pos = item && item->isFolder() ? std::ranges::find(folders, item->folderId,
+                                                          &ModListFolders::Folder::id)
+                                      : folders.end();
   folders.insert(pos, folder);
   if (!commitFolders(folders)) {
     return {};
@@ -432,32 +434,41 @@ bool ModListFolderProxy::updateFolder(
 bool ModListFolderProxy::renameFolder(const QString& id, const QString& name)
 {
   const auto trimmed = name.trimmed();
-  const auto folder = std::ranges::find(m_folders, id, &ModListFolders::Folder::id);
+  const auto folder  = std::ranges::find(m_folders, id, &ModListFolders::Folder::id);
   if (trimmed.isEmpty() || folder == m_folders.end()) {
     return false;
   }
-  return trimmed == folder->name ||
-         updateFolder(id, [&](auto& entry) { entry.name = trimmed; },
-                      {Qt::DisplayRole, Qt::EditRole});
+  return trimmed == folder->name || updateFolder(id,
+                                                 [&](auto& entry) {
+                                                   entry.name = trimmed;
+                                                 },
+                                                 {Qt::DisplayRole, Qt::EditRole});
 }
 
 void ModListFolderProxy::setFolderColor(const QString& id, const QColor& color)
 {
-  updateFolder(id, [&](auto& folder) { folder.color = color; },
+  updateFolder(id,
+               [&](auto& folder) {
+                 folder.color = color;
+               },
                {Qt::BackgroundRole, ModList::ScrollMarkRole});
 }
 
 void ModListFolderProxy::setFolderCollapsed(const QString& id, bool collapsed)
 {
   if (isCollapsed(id) != collapsed) {
-    updateFolder(id, [&](auto& folder) { folder.collapsed = collapsed; });
+    updateFolder(id, [&](auto& folder) {
+      folder.collapsed = collapsed;
+    });
   }
 }
 
 void ModListFolderProxy::removeFolder(const QString& id)
 {
   auto folders = m_folders;
-  std::erase_if(folders, [&](const auto& folder) { return folder.id == id; });
+  std::erase_if(folders, [&](const auto& folder) {
+    return folder.id == id;
+  });
   if (commitFolders(folders)) {
     rebuild();
   }
@@ -519,9 +530,9 @@ void ModListFolderProxy::addDropTree(const Node* item, QSet<const Node*>& moving
   }
 }
 
-std::optional<ModListFolderProxy::Drop> ModListFolderProxy::planDrop(
-    const QMimeData* data, const ModListDropInfo& info, int row,
-    const QModelIndex& parent) const
+std::optional<ModListFolderProxy::Drop>
+ModListFolderProxy::planDrop(const QMimeData* data, const ModListDropInfo& info,
+                             int row, const QModelIndex& parent) const
 {
   Drop drop;
   drop.parent = parent.isValid() ? node(parent) : const_cast<Node*>(&m_root);
@@ -548,7 +559,7 @@ std::optional<ModListFolderProxy::Drop> ModListFolderProxy::planDrop(
       if (mod < 0 || mod >= static_cast<int>(m_modNodes.size())) {
         return std::nullopt;
       }
-      const auto* item = &m_modNodes[mod];
+      const auto* item   = &m_modNodes[mod];
       const auto modInfo = ModInfo::getByIndex(mod);
       if (!item->parent || modInfo->hasAutomaticPriority() ||
           (modInfo->isSeparator() && drop.parent->mod >= 0)) {
@@ -574,7 +585,7 @@ std::optional<ModListFolderProxy::Drop> ModListFolderProxy::planDrop(
 int ModListFolderProxy::insertionPriority(const Node* parent, int row) const
 {
   const bool ascending = m_order == Qt::AscendingOrder;
-  const auto numMods = static_cast<int>(m_profile->numRegularMods());
+  const auto numMods   = static_cast<int>(m_profile->numRegularMods());
 
   // The gap is given as an ascending priority, even in a descending view.
   const auto boundary = [&](auto&& boundary, const Node* item, bool before) -> int {
@@ -584,10 +595,11 @@ int ModListFolderProxy::insertionPriority(const Node* parent, int row) const
       return info->isBackup() && sourceModel() != m_modList ? 0 : numMods;
     }
     int result = item->mod >= 0 ? m_profile->getModPriority(item->mod) + !low
-                                : low ? numMods : 0;
+                 : low          ? numMods
+                                : 0;
     for (const auto* child : item->children) {
       const int p = boundary(boundary, child, before);
-      result = low ? std::min(result, p) : std::max(result, p);
+      result      = low ? std::min(result, p) : std::max(result, p);
     }
     if (item->isFolder() && item->children.empty()) {
       return ascending ? item->position : -item->position;
@@ -617,7 +629,7 @@ bool ModListFolderProxy::moveFolderToPriority(const QString& id, int priority)
   drop.parent = &m_root;
   addDropTree(folder, drop.moving);
 
-  const int rowCount = static_cast<int>(m_root.children.size());
+  const int rowCount   = static_cast<int>(m_root.children.size());
   const bool ascending = m_order == Qt::AscendingOrder;
   if (priority == Profile::MinimumPriority) {
     drop.row = ascending ? 0 : rowCount;
@@ -639,17 +651,18 @@ bool ModListFolderProxy::moveFolderToPriority(const QString& id, int priority)
   // top-level rows so another folder or a collapsed separator cannot be split.
   const int maxPriority = static_cast<int>(m_profile->numRegularMods()) -
                           static_cast<int>(movingPriorities.size());
-  priority = std::clamp(priority, 0, maxPriority);
-  auto best = std::pair{std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
+  priority              = std::clamp(priority, 0, maxPriority);
+  auto best =
+      std::pair{std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
   for (int row = 0; row <= rowCount; ++row) {
     const int gap = insertionPriority(&m_root, row);
-    const auto removed = std::ranges::lower_bound(movingPriorities, gap) -
-                         movingPriorities.begin();
+    const auto removed =
+        std::ranges::lower_bound(movingPriorities, gap) - movingPriorities.begin();
     const int position = gap - static_cast<int>(removed);
-    const auto candidate = std::pair{std::abs(position - priority),
-                                     std::abs(row - folder->row)};
+    const auto candidate =
+        std::pair{std::abs(position - priority), std::abs(row - folder->row)};
     if (candidate < best) {
-      best = candidate;
+      best     = candidate;
       drop.row = row;
     }
   }
@@ -686,9 +699,8 @@ bool ModListFolderProxy::applyDrop(const Drop& drop)
     QSet<const Node*> groupedSeparators;
     for (const auto mod : block) {
       const auto* item = &m_modNodes[mod];
-      const auto* separator = drop.detachedSeparators.contains(item->parent)
-                                  ? item->parent
-                                  : item;
+      const auto* separator =
+          drop.detachedSeparators.contains(item->parent) ? item->parent : item;
       if (!drop.detachedSeparators.contains(separator)) {
         grouped.push_back(mod);
       } else if (!groupedSeparators.contains(separator)) {
@@ -707,13 +719,11 @@ bool ModListFolderProxy::applyDrop(const Drop& drop)
   reordered.insert(reordered.begin() + newPosition, block.begin(), block.end());
 
   auto folders = m_folders;
-  auto target = drop.folder
-                    ? std::ranges::find(folders, drop.folder->folderId,
-                                        &ModListFolders::Folder::id)
-                    : folders.end();
-  const QString targetSeparator = drop.parent->mod >= 0
-                                      ? ModInfo::getByIndex(drop.parent->mod)->name()
-                                      : QString();
+  auto target  = drop.folder ? std::ranges::find(folders, drop.folder->folderId,
+                                                 &ModListFolders::Folder::id)
+                             : folders.end();
+  const QString targetSeparator =
+      drop.parent->mod >= 0 ? ModInfo::getByIndex(drop.parent->mod)->name() : QString();
   int rootRow = drop.row;
   if (drop.parent != &m_root) {
     const auto* item = drop.parent;
@@ -729,11 +739,12 @@ bool ModListFolderProxy::applyDrop(const Drop& drop)
       continue;
     }
     const int old = insertionPriority(&m_root, item->row);
-    folder.position = old - static_cast<int>(std::ranges::count_if(block, [&](auto mod) {
-      return m_profile->getModPriority(mod) < old;
-    }));
-    const bool after = m_order == Qt::AscendingOrder ? item->row >= rootRow
-                                                    : item->row < rootRow;
+    folder.position =
+        old - static_cast<int>(std::ranges::count_if(block, [&](auto mod) {
+          return m_profile->getModPriority(mod) < old;
+        }));
+    const bool after =
+        m_order == Qt::AscendingOrder ? item->row >= rootRow : item->row < rootRow;
     if (folder.position > newPosition || (folder.position == newPosition && after)) {
       folder.position += static_cast<int>(block.size());
     }
@@ -750,10 +761,11 @@ bool ModListFolderProxy::applyDrop(const Drop& drop)
       folder.members.remove(name);
     }
     if (target != folders.end()) {
-      const bool parentMoved = item->parent->mod >= 0 &&
-                              drop.moving.contains(item->parent);
-      const auto separator = parentMoved ? ModInfo::getByIndex(item->parent->mod)->name()
-                                         : targetSeparator;
+      const bool parentMoved =
+          item->parent->mod >= 0 && drop.moving.contains(item->parent);
+      const auto separator = parentMoved
+                                 ? ModInfo::getByIndex(item->parent->mod)->name()
+                                 : targetSeparator;
       target->members.insert(name, separator);
     }
   }
@@ -813,7 +825,7 @@ bool ModListFolderProxy::dropMimeData(const QMimeData* data, Qt::DropAction acti
   const int priority =
       insertionPriority(item, row < 0 ? static_cast<int>(item->children.size()) : row);
   const auto& priorities = m_profile->getAllIndexesByPriority();
-  const auto it = priorities.lower_bound(priority);
+  const auto it          = priorities.lower_bound(priority);
   const auto mod = it == priorities.end() || ModInfo::getByIndex(it->second)->isBackup()
                        ? ModInfo::getIndex(ModInfo::getOverwrite()->name())
                        : it->second;

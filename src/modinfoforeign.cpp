@@ -15,37 +15,37 @@ using namespace MOShared;
 
 namespace
 {
-  constexpr auto DlcPrefix = QT_TRANSLATE_NOOP("ModInfoForeign", "DLC: ");
-  constexpr auto CCPrefix = QT_TRANSLATE_NOOP("ModInfoForeign", "Creation Club: ");
-  constexpr auto UnmanagedPrefix = QT_TRANSLATE_NOOP("ModInfoForeign", "Unmanaged: ");
+constexpr auto DlcPrefix       = QT_TRANSLATE_NOOP("ModInfoForeign", "DLC: ");
+constexpr auto CCPrefix        = QT_TRANSLATE_NOOP("ModInfoForeign", "Creation Club: ");
+constexpr auto UnmanagedPrefix = QT_TRANSLATE_NOOP("ModInfoForeign", "Unmanaged: ");
 
-  const auto& legacyPrefixes()
-  {
-    static const auto prefixes = [] {
-      std::set<std::pair<QString, QString>> aliases;
-      const QDir translations(QCoreApplication::applicationDirPath() + "/translations");
-      const auto pattern = QString::fromStdWString(AppConfig::translationPrefix()) +
-                           "_*.qm";
-      // A profile can be read before translators are installed, or after the user
-      // switches languages. Read the old name prefixes from the catalogs directly.
-      for (const auto& file : translations.entryList({pattern}, QDir::Files)) {
-        QTranslator translator;
-        if (!translator.load(translations.absoluteFilePath(file))) {
-          continue;
-        }
-        for (const auto* prefix : {DlcPrefix, CCPrefix, UnmanagedPrefix}) {
-          const auto translated = translator.translate("ModInfoForeign", prefix);
-          const auto internal = QString::fromLatin1(prefix);
-          if (!translated.isEmpty() && translated != internal) {
-            aliases.emplace(translated, internal);
-          }
+const auto& legacyPrefixes()
+{
+  static const auto prefixes = [] {
+    std::set<std::pair<QString, QString>> aliases;
+    const QDir translations(QCoreApplication::applicationDirPath() + "/translations");
+    const auto pattern =
+        QString::fromStdWString(AppConfig::translationPrefix()) + "_*.qm";
+    // A profile can be read before translators are installed, or after the user
+    // switches languages. Read the old name prefixes from the catalogs directly.
+    for (const auto& file : translations.entryList({pattern}, QDir::Files)) {
+      QTranslator translator;
+      if (!translator.load(translations.absoluteFilePath(file))) {
+        continue;
+      }
+      for (const auto* prefix : {DlcPrefix, CCPrefix, UnmanagedPrefix}) {
+        const auto translated = translator.translate("ModInfoForeign", prefix);
+        const auto internal   = QString::fromLatin1(prefix);
+        if (!translated.isEmpty() && translated != internal) {
+          aliases.emplace(translated, internal);
         }
       }
-      return aliases;
-    }();
-    return prefixes;
-  }
+    }
+    return aliases;
+  }();
+  return prefixes;
 }
+}  // namespace
 
 QString ModInfoForeign::legacyInternalName(const QString& storedName)
 {
@@ -59,7 +59,7 @@ QString ModInfoForeign::legacyInternalName(const QString& storedName)
       continue;
     }
     const auto candidate = internal + storedName.mid(translated.size());
-    const auto index = ModInfo::getIndex(candidate);
+    const auto index     = ModInfo::getIndex(candidate);
     if (index == UINT_MAX || !ModInfo::getByIndex(index)->isForeign()) {
       continue;
     }

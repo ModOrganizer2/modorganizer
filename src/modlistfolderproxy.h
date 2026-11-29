@@ -49,7 +49,8 @@ public:
     return rowCount(parent) > 0;
   }
   int columnCount(const QModelIndex& parent = {}) const override;
-  QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
+  QVariant headerData(int section, Qt::Orientation orientation,
+                      int role) const override;
   QModelIndex buddy(const QModelIndex& index) const override;
   QVariant data(const QModelIndex& index, int role) const override;
   bool setData(const QModelIndex& index, const QVariant& value, int role) override;
@@ -98,13 +99,13 @@ private:
                     const QList<int>& roles = {});
   static void addDropTree(const Node* item, QSet<const Node*>& moving);
   std::optional<Drop> planDrop(const QMimeData* data, const ModListDropInfo& info,
-                              int row, const QModelIndex& parent) const;
+                               int row, const QModelIndex& parent) const;
   bool applyDrop(const Drop& drop);
   int insertionPriority(const Node* parent, int row) const;
 
   OrganizerCore& m_core;
   ModList* m_modList;
-  Profile* m_profile = nullptr;
+  Profile* m_profile    = nullptr;
   Qt::SortOrder m_order = Qt::AscendingOrder;
   ModListFolders::Folders m_folders;
   Node m_root;

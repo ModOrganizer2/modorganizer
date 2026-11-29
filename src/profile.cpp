@@ -119,7 +119,8 @@ Profile::Profile(const QString& name, IPluginGame const* gamePlugin,
         // Keep that order while using the new profile's default enabled states.
         std::vector<unsigned int> order;
         order.reserve(m_NumRegularMods);
-        for (const auto& [priority, index] : modFolderSource->getAllIndexesByPriority()) {
+        for (const auto& [priority, index] :
+             modFolderSource->getAllIndexesByPriority()) {
           if (!ModInfo::getByIndex(index)->hasAutomaticPriority()) {
             order.push_back(index);
           }
@@ -767,7 +768,8 @@ bool Profile::setModOrder(const std::vector<unsigned int>& order)
 
   std::vector<bool> seen(m_ModStatus.size());
   for (const auto mod : order) {
-    if (mod >= seen.size() || seen[mod] || ModInfo::getByIndex(mod)->hasAutomaticPriority()) {
+    if (mod >= seen.size() || seen[mod] ||
+        ModInfo::getByIndex(mod)->hasAutomaticPriority()) {
       return false;
     }
     seen[mod] = true;

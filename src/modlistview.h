@@ -354,7 +354,7 @@ public:  // member variables
   MarkerInfos m_markers;
   ViewMarkingScrollBar* m_scrollbar;
 
-  bool m_inDragMoveEvent = false;
+  bool m_inDragMoveEvent          = false;
   bool m_restoringFolderExpansion = false;
 
   // replace the auto-expand timer from QTreeView to avoid

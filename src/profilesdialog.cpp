@@ -53,8 +53,8 @@ Q_DECLARE_METATYPE(Profile::Ptr)
 ProfilesDialog::ProfilesDialog(const QString& profileName, OrganizerCore& organizer,
                                QWidget* parent)
     : TutorableDialog("Profiles", parent), ui(new Ui::ProfilesDialog),
-      m_Organizer(organizer), m_GameFeatures(organizer.gameFeatures()), m_FailState(false),
-      m_Game(organizer.managedGame()), m_ActiveProfileName("")
+      m_Organizer(organizer), m_GameFeatures(organizer.gameFeatures()),
+      m_FailState(false), m_Game(organizer.managedGame()), m_ActiveProfileName("")
 {
   ui->setupUi(this);
 
@@ -163,7 +163,7 @@ void ProfilesDialog::createProfile(const QString& name, bool useDefaultSettings)
 {
   try {
     const auto source = m_Organizer.currentProfile();
-    auto profile = Profile::Ptr(
+    auto profile      = Profile::Ptr(
         new Profile(name, m_Game, m_GameFeatures, useDefaultSettings, source.get()));
     QListWidgetItem* newItem = new QListWidgetItem(name, ui->profilesList);
     newItem->setData(Qt::UserRole, QVariant::fromValue(profile));
