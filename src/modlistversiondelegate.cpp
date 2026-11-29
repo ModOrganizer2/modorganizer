@@ -14,16 +14,18 @@ void ModListVersionDelegate::paint(QPainter* painter,
 {
   m_view->itemDelegate()->paint(painter, option, index);
 
-  if (m_view->hasCollapsibleSeparators() && m_view->model()->hasChildren(index) &&
+  const auto header = index.siblingAtColumn(0);
+  if (header.data(ModList::IndexRole).isValid() && m_view->hasCollapsibleSeparators() &&
+      m_view->model()->hasChildren(header) &&
       m_settings.interface().collapsibleSeparatorsIcons(ModList::COL_VERSION) &&
-      !m_view->isExpanded(index.sibling(index.row(), 0))) {
+      !m_view->isExpanded(header)) {
     auto* model = m_view->model();
 
     bool downgrade = false, upgrade = false;
 
-    for (int i = 0; i < model->rowCount(index); ++i) {
+    for (int i = 0; i < model->rowCount(header); ++i) {
       const auto mIndex =
-          model->index(i, index.column(), index).data(ModList::IndexRole);
+          model->index(i, index.column(), header).data(ModList::IndexRole);
       if (mIndex.isValid()) {
         auto info = ModInfo::getByIndex(mIndex.toInt());
         downgrade = downgrade || info->downgradeAvailable();

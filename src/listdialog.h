@@ -22,11 +22,14 @@ public:
 
   void setChoices(QStringList choices);
   QString getChoice() const;
+  int getChoiceIndex() const;
 
 public slots:
   void on_filterEdit_textChanged(QString filter);
 
 private:
+  void populate(const QString& filter);
+
   Ui::ListDialog* ui;
   QStringList m_Choices;
 };

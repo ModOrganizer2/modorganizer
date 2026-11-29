@@ -102,7 +102,7 @@ private slots:
 private:
   QListWidgetItem* addItem(const QString& name);
   void createProfile(const QString& name, bool useDefaultSettings);
-  void createProfile(const QString& name, const Profile& reference);
+  void createProfile(const QString& name, Profile& reference);
 
 private slots:
 
@@ -129,6 +129,7 @@ private slots:
 
 private:
   Ui::ProfilesDialog* ui;
+  OrganizerCore& m_Organizer;
   GameFeatures& m_GameFeatures;
   QListWidget* m_ProfilesList;
   bool m_FailState;

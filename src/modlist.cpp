@@ -722,6 +722,40 @@ void ModList::changeModPriority(std::vector<int> sourceIndices, int newPriority)
   emit modPrioritiesChanged(indices);
 }
 
+bool ModList::applyModOrder(const std::vector<unsigned int>& order)
+{
+  if (!m_Profile) {
+    return false;
+  }
+
+  QModelIndexList changed;
+  std::vector<int> oldPriorities;
+  for (int priority = 0; priority < static_cast<int>(order.size()); ++priority) {
+    const auto mod = order[priority];
+    const int old  = m_Profile->getModPriority(mod);
+    if (priority != old) {
+      changed.append(index(mod, 0));
+      oldPriorities.push_back(old);
+    }
+  }
+  if (changed.isEmpty()) {
+    return false;
+  }
+
+  emit layoutAboutToBeChanged();
+  const bool applied = m_Profile->setModOrder(order);
+  emit layoutChanged();
+  if (applied) {
+    for (qsizetype i = 0; i < changed.size(); ++i) {
+      const auto mod = changed[i].row();
+      m_ModMoved(ModInfo::getByIndex(mod)->name(), oldPriorities[i],
+                 m_Profile->getModPriority(mod));
+    }
+    emit modPrioritiesChanged(changed);
+  }
+  return applied;
+}
+
 void ModList::changeModPriority(int sourceIndex, int newPriority)
 {
   if (m_Profile == nullptr)

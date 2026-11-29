@@ -19,6 +19,8 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "profile.h"
 
+#include "modlistfolders.h"
+
 #include "filesystemutilities.h"
 #include "game_features.h"
 #include "modinfo.h"
@@ -74,7 +76,8 @@ void Profile::touchFile(QString fileName)
 }
 
 Profile::Profile(const QString& name, IPluginGame const* gamePlugin,
-                 GameFeatures const& gameFeatures, bool useDefaultSettings)
+                 GameFeatures const& gameFeatures, bool useDefaultSettings,
+                 const Profile* modFolderSource)
     : m_ModListWriter(std::bind(&Profile::doWriteModlist, this)),
       m_GamePlugin(gamePlugin), m_GameFeatures(gameFeatures)
 {
@@ -107,12 +110,33 @@ Profile::Profile(const QString& name, IPluginGame const* gamePlugin,
 
     gamePlugin->initializeProfile(fullPath, settings);
     findProfileSettings();
+    refreshModStatus();
+
+    if (modFolderSource) {
+      const auto folders = ModListFolders::load(modFolderSource->m_Directory);
+      if (!folders.empty()) {
+        // The positions of the folders and their members refer to the mod order.
+        // Keep that order while using the new profile's default enabled states.
+        std::vector<unsigned int> order;
+        order.reserve(m_NumRegularMods);
+        for (const auto& [priority, index] : modFolderSource->getAllIndexesByPriority()) {
+          if (!ModInfo::getByIndex(index)->hasAutomaticPriority()) {
+            order.push_back(index);
+          }
+        }
+        if (!setModOrder(order) || !ModListFolders::save(m_Directory, folders)) {
+          throw MyException(tr("Could not copy the mod folder layout."));
+        }
+        writeModlistNow(true);
+      }
+    }
   } catch (...) {
+    cancelModlistWrite();
+    delete m_Settings;
     // clean up in case of an error
     shellDelete(QStringList(profileBase.absoluteFilePath(fixedName)));
     throw;
   }
-  refreshModStatus();
 }
 
 Profile::Profile(const QDir& directory, IPluginGame const* gamePlugin,
@@ -268,7 +292,7 @@ void Profile::doWriteModlist()
         } else {
           file->write("-");
         }
-        file->write(modInfo->name().toUtf8());
+        file->write(modInfo->internalName().toUtf8());
         file->write("\r\n");
       }
     }
@@ -321,6 +345,7 @@ void Profile::renameModInAllProfiles(const QString& oldName, const QString& newN
   QDirIterator profileIter(profilesDir);
   while (profileIter.hasNext()) {
     profileIter.next();
+    ModListFolders::renameMember(QDir(profileIter.filePath()), oldName, newName);
     QFile modList(profileIter.filePath() + "/modlist.txt");
     if (modList.exists())
       renameModInList(modList, oldName, newName);
@@ -477,6 +502,13 @@ void Profile::refreshModStatus()
     namesRead.insert(modName);
 
     unsigned int modIndex = ModInfo::getIndex(modName);
+    if (modIndex == UINT_MAX && line.startsWith('*')) {
+      const auto internalName = ModInfoForeign::legacyInternalName(modName);
+      if (!internalName.isEmpty()) {
+        modIndex = ModInfo::getIndex(internalName);
+      }
+      modStatusModified = true;
+    }
     if (modIndex == UINT_MAX) {
       log::debug("mod not found: \"{}\" (profile \"{}\")", modName, m_Directory.path());
       // need to rewrite the modlist to fix this
@@ -724,6 +756,28 @@ bool Profile::setModPriority(unsigned int index, int& newPriority)
   updateIndices();
   m_ModListWriter.write();
 
+  return true;
+}
+
+bool Profile::setModOrder(const std::vector<unsigned int>& order)
+{
+  if (order.size() != m_NumRegularMods) {
+    return false;
+  }
+
+  std::vector<bool> seen(m_ModStatus.size());
+  for (const auto mod : order) {
+    if (mod >= seen.size() || seen[mod] || ModInfo::getByIndex(mod)->hasAutomaticPriority()) {
+      return false;
+    }
+    seen[mod] = true;
+  }
+
+  for (int priority = 0; priority < static_cast<int>(order.size()); ++priority) {
+    m_ModStatus[order[priority]].m_Priority = priority;
+  }
+  updateIndices();
+  writeModlist();
   return true;
 }
 

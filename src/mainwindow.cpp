@@ -124,6 +124,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QJsonValueRef>
 #include <QLineEdit>
 #include <QListWidgetItem>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -2913,6 +2914,7 @@ void MainWindow::languageChange(const QString& newLanguage)
 {
   for (QTranslator* trans : m_Translators) {
     qApp->removeTranslator(trans);
+    delete trans;
   }
   m_Translators.clear();
 
@@ -2922,6 +2924,13 @@ void MainWindow::languageChange(const QString& newLanguage)
   installTranslator("qtbase");
   installTranslator(ToQString(AppConfig::translationPrefix()));
   installTranslator("uibase");
+
+  auto folderTranslator = std::make_unique<QTranslator>(this);
+  if (folderTranslator->load(QLocale(newLanguage), "modfolders", "_",
+                             ":/translations/modfolders") &&
+      qApp->installTranslator(folderTranslator.get())) {
+    m_Translators.push_back(folderTranslator.release());
+  }
 
   // TODO: this will probably be changed once extension come out
   installTranslator("game_gamebryo");
