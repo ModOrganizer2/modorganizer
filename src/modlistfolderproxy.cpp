@@ -487,8 +487,8 @@ bool ModListFolderProxy::addModToFolder(const QString& id, const QString& modNam
     return false;
   }
 
-  auto folders = m_folders;
-  auto target  = std::ranges::find(folders, id, &ModListFolders::Folder::id);
+  auto folders    = m_folders;
+  auto target     = std::ranges::find(folders, id, &ModListFolders::Folder::id);
   const auto name = mod->internalName();
   if (target->members.contains(name)) {
     return true;
@@ -856,8 +856,8 @@ bool ModListFolderProxy::dropMimeData(const QMimeData* data, Qt::DropAction acti
   }
   const auto* item = parent.isValid() ? node(parent) : &m_root;
   if (item->isFolder() && info.isExternalArchiveDrop()) {
-    const int priority =
-        insertionPriority(item, row < 0 ? static_cast<int>(item->children.size()) : row);
+    const int priority = insertionPriority(
+        item, row < 0 ? static_cast<int>(item->children.size()) : row);
     emit externalArchiveDroppedOnFolder(info.externalUrl(), priority, item->folderId);
     return true;
   }

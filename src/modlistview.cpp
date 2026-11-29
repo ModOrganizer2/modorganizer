@@ -1024,7 +1024,8 @@ void ModListView::setup(OrganizerCore& core, CategoryFactory& factory, MainWindo
       m_folderProxy, &ModListFolderProxy::externalArchiveDroppedOnFolder, this,
       [=](const QUrl& url, int priority, const QString& folderId) {
         setWindowState(Qt::WindowActive);
-        const auto mod = m_core->installArchive(url.toLocalFile(), priority, false, nullptr);
+        const auto mod =
+            m_core->installArchive(url.toLocalFile(), priority, false, nullptr);
         if (mod && !m_folderProxy->addModToFolder(folderId, mod->internalName())) {
           log::error("could not add installed mod '{}' to mod folder '{}'",
                      mod->internalName(), folderId);
