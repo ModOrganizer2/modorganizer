@@ -5,6 +5,7 @@
 
 #include <QAbstractProxyModel>
 #include <QHash>
+#include <QUrl>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -38,6 +39,7 @@ public:
   void setFolderCollapsed(const QString& id, bool collapsed);
   void removeFolder(const QString& id);
   bool moveFolderToPriority(const QString& id, int priority);
+  bool addModToFolder(const QString& id, const QString& modName);
 
   QModelIndex mapFromSource(const QModelIndex& source) const override;
   QModelIndex mapToSource(const QModelIndex& proxy) const override;
@@ -61,6 +63,10 @@ public:
                        int column, const QModelIndex& parent) const override;
   bool dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
                     const QModelIndex& parent) override;
+
+signals:
+  void externalArchiveDroppedOnFolder(const QUrl& url, int priority,
+                                      const QString& folderId);
 
 private:
   struct Node

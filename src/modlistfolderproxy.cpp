@@ -474,6 +474,36 @@ void ModListFolderProxy::removeFolder(const QString& id)
   }
 }
 
+bool ModListFolderProxy::addModToFolder(const QString& id, const QString& modName)
+{
+  const auto folder = std::ranges::find(m_folders, id, &ModListFolders::Folder::id);
+  const auto index  = ModInfo::getIndex(modName);
+  if (!m_profile || folder == m_folders.end() || index >= ModInfo::getNumMods()) {
+    return false;
+  }
+
+  const auto mod = ModInfo::getByIndex(index);
+  if (!mod->isRegular() || mod->isSeparator() || mod->hasAutomaticPriority()) {
+    return false;
+  }
+
+  auto folders = m_folders;
+  auto target  = std::ranges::find(folders, id, &ModListFolders::Folder::id);
+  const auto name = mod->internalName();
+  if (target->members.contains(name)) {
+    return true;
+  }
+  for (auto& entry : folders) {
+    entry.members.remove(name);
+  }
+  target->members.insert(name, {});
+  if (!commitFolders(folders)) {
+    return false;
+  }
+  rebuild();
+  return true;
+}
+
 ModListFolderProxy::Node* ModListFolderProxy::containingFolder(Node* item) const
 {
   for (; item; item = item->parent) {
@@ -797,7 +827,10 @@ bool ModListFolderProxy::canDropMimeData(const QMimeData* data, Qt::DropAction a
     return action == Qt::MoveAction && planDrop(data, info, row, parent).has_value();
   }
   if (parent.isValid() && containingFolder(node(parent)) && !info.isLocalFileDrop()) {
-    return false;
+    const auto* target = node(parent);
+    if (!target->isFolder() || !info.isExternalArchiveDrop()) {
+      return false;
+    }
   }
   if (info.isLocalFileDrop()) {
     return parent.isValid() && !node(parent)->isFolder() &&
@@ -822,6 +855,12 @@ bool ModListFolderProxy::dropMimeData(const QMimeData* data, Qt::DropAction acti
                                    m_modList->index(node(parent)->mod, 0));
   }
   const auto* item = parent.isValid() ? node(parent) : &m_root;
+  if (item->isFolder() && info.isExternalArchiveDrop()) {
+    const int priority =
+        insertionPriority(item, row < 0 ? static_cast<int>(item->children.size()) : row);
+    emit externalArchiveDroppedOnFolder(info.externalUrl(), priority, item->folderId);
+    return true;
+  }
   const int priority =
       insertionPriority(item, row < 0 ? static_cast<int>(item->children.size()) : row);
   const auto& priorities = m_profile->getAllIndexesByPriority();
