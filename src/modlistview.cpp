@@ -1,7 +1,14 @@
 #include "modlistview.h"
+#include <QColorDialog>
+#include <QDialogButtonBox>
+#include <QInputDialog>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QProxyStyle>
+#include <QScopedValueRollback>
+#include <QTreeWidget>
 #include <QUrl>
+#include <QVBoxLayout>
 
 #include <widgetutility.h>
 
@@ -13,6 +20,7 @@
 #include "copyeventfilter.h"
 #include "filterlist.h"
 #include "genericicondelegate.h"
+#include "listdialog.h"
 #include "log.h"
 #include "mainwindow.h"
 #include "modconflicticondelegate.h"
@@ -23,6 +31,7 @@
 #include "modlistbypriorityproxy.h"
 #include "modlistcontextmenu.h"
 #include "modlistdropinfo.h"
+#include "modlistfolderproxy.h"
 #include "modlistsortproxy.h"
 #include "modlistversiondelegate.h"
 #include "modlistviewactions.h"
@@ -30,6 +39,122 @@
 
 using namespace MOBase;
 using namespace MOShared;
+
+namespace
+{
+bool isModFolder(const QModelIndex& index)
+{
+  return index.data(ModListFolderProxy::FolderIdRole).isValid();
+}
+
+class ModListGroupingProxy : public QtGroupingProxy
+{
+public:
+  using QtGroupingProxy::QtGroupingProxy;
+
+  QVariant data(const QModelIndex& index, int role) const override
+  {
+    if (index.isValid() && isGroup(index)) {
+      if (role == ModListFolderProxy::FolderIdRole) {
+        // A synthetic group header must never inherit one of its children's IDs.
+        return {};
+      }
+      if (m_groupedColumn == ModList::COL_MODID &&
+          index.column() == ModList::COL_NAME &&
+          (role == Qt::DisplayRole || role == Qt::EditRole) &&
+          isModFolder(this->index(0, 0, index))) {
+        // Prefer a real mod or separator as the Nexus group's label.
+        for (int row = 1; row < rowCount(index); ++row) {
+          const auto child = this->index(row, 0, index);
+          if (!isModFolder(child)) {
+            return child.data(role);
+          }
+        }
+      }
+    }
+    return QtGroupingProxy::data(index, role);
+  }
+
+  bool canDropMimeData(const QMimeData* data, Qt::DropAction action, int row,
+                       int column, const QModelIndex& parent) const override
+  {
+    if (!qobject_cast<ModListFolderProxy*>(sourceModel())) {
+      return QtGroupingProxy::canDropMimeData(data, action, row, column, parent);
+    }
+    const auto target = mapFolderDrop(row, parent);
+    return target && sourceModel()->canDropMimeData(data, action, target->row, column,
+                                                    target->parent);
+  }
+
+  bool dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
+                    const QModelIndex& parent) override
+  {
+    if (!qobject_cast<ModListFolderProxy*>(sourceModel())) {
+      return QtGroupingProxy::dropMimeData(data, action, row, column, parent);
+    }
+    const auto target = mapFolderDrop(row, parent);
+    return target && sourceModel()->dropMimeData(data, action, target->row, column,
+                                                 target->parent);
+  }
+
+protected:
+  QList<RowData> belongsTo(const QModelIndex& index) override
+  {
+    if (isModFolder(index)) {
+      if (index.column() == ModList::COL_MODID) {
+        // No Nexus ID, just like a regular separator.
+        return {RowData{{0, ItemData{{Qt::DisplayRole, -1}}}}};
+      }
+      return {};
+    }
+    return QtGroupingProxy::belongsTo(index);
+  }
+
+private:
+  struct DropTarget
+  {
+    int row;
+    QModelIndex parent;
+  };
+
+  std::optional<DropTarget> mapFolderDrop(int row, const QModelIndex& parent) const
+  {
+    const auto sourceParent = mapToSource(parent);
+    const bool synthetic    = parent.isValid() && !sourceParent.isValid();
+    if (row == -1) {
+      if (synthetic) {
+        return std::nullopt;
+      }
+      return DropTarget{row, sourceParent};
+    }
+
+    const auto count = rowCount(parent);
+    if (row == count && !synthetic) {
+      return DropTarget{sourceModel()->rowCount(sourceParent), sourceParent};
+    }
+    // At the end of a group, insert after its last real row. Before a
+    // synthetic group, insert before its first real row.
+    const bool afterLast = row == count;
+    auto anchor          = index(afterLast ? row - 1 : row, 0, parent);
+    if (anchor.isValid() && isGroup(anchor)) {
+      anchor = index(0, 0, anchor);
+    }
+    const auto sourceAnchor = mapToSource(anchor);
+    if (!sourceAnchor.isValid()) {
+      return std::nullopt;
+    }
+    return DropTarget{sourceAnchor.row() + afterLast, sourceAnchor.parent()};
+  }
+};
+
+bool unindentSeparatorChild(const QModelIndex& index)
+{
+  const auto parent = index.parent();
+  const auto mod    = parent.data(ModList::IndexRole);
+  return mod.isValid() && !isModFolder(parent.parent()) &&
+         ModInfo::getByIndex(mod.toUInt())->isSeparator();
+}
+}  // namespace
 
 // delegate to remove indentation for mods when using collapsible
 // separator
@@ -66,13 +191,9 @@ public:
     QStyleOptionViewItem opt(option);
 
     // remove items indentaiton when using collapsible separators
-    if (index.column() == 0 && m_view->hasCollapsibleSeparators()) {
-      if (!index.model()->hasChildren(index) && index.parent().isValid()) {
-        auto parentIndex = index.parent().data(ModList::IndexRole).toInt();
-        if (ModInfo::getByIndex(parentIndex)->isSeparator()) {
-          opt.rect.adjust(-m_view->indentation(), 0, 0, 0);
-        }
-      }
+    if (index.column() == 0 && m_view->hasCollapsibleSeparators() &&
+        unindentSeparatorChild(index)) {
+      opt.rect.adjust(-m_view->indentation(), 0, 0, 0);
     }
 
     // compute required color from children, otherwise fallback to the
@@ -93,10 +214,13 @@ public:
 
     // compute ideal foreground color for some rows
     if (color.isValid()) {
+      const auto mod = index.data(ModList::IndexRole);
+      const bool isHeading =
+          isModFolder(index) ||
+          (mod.isValid() && ModInfo::getByIndex(mod.toUInt())->isSeparator());
       if (((index.column() == ModList::COL_NAME ||
             index.column() == ModList::COL_PRIORITY) &&
-           ModInfo::getByIndex(index.data(ModList::IndexRole).toInt())
-               ->isSeparator()) ||
+           isHeading) ||
           index.column() == ModList::COL_NOTES) {
 
         // combine the color with the background and then find the "ideal" text color
@@ -134,8 +258,8 @@ public:
 
 ModListView::ModListView(QWidget* parent)
     : QTreeView(parent), m_core(nullptr), m_sortProxy(nullptr),
-      m_byPriorityProxy(nullptr), m_byCategoryProxy(nullptr), m_byNexusIdProxy(nullptr),
-      m_markers{{}, {}, {}, {}, {}, {}},
+      m_byPriorityProxy(nullptr), m_folderProxy(nullptr), m_byCategoryProxy(nullptr),
+      m_byNexusIdProxy(nullptr), m_markers{{}, {}, {}, {}, {}, {}},
       m_scrollbar(new ModListViewMarkingScrollBar(this))
 {
   setVerticalScrollBar(m_scrollbar);
@@ -166,7 +290,7 @@ ModListView::ModListView(QWidget* parent)
       if (info->isSeparator()) {
         name = "[" + name + "]";
       }
-    } else if (model()->hasChildren(index)) {
+    } else if (isModFolder(index) || model()->hasChildren(index)) {
       name = "[" + name + "]";
     }
     return name;
@@ -199,6 +323,8 @@ void ModListView::onProfileChanged(Profile* oldProfile, Profile* newProfile)
             .toStringList();
     m_collapsed[m_byPriorityProxy] = {collapsed.begin(), collapsed.end()};
   }
+  m_folderProxy->setProfile(newProfile);
+  updateGroupByProxy();
 }
 
 bool ModListView::hasCollapsibleSeparators() const
@@ -225,7 +351,9 @@ ModListView::GroupByMode ModListView::groupByMode() const
 {
   if (m_sortProxy == nullptr) {
     return GroupByMode::NONE;
-  } else if (m_sortProxy->sourceModel() == m_byPriorityProxy) {
+  } else if (m_sortProxy->sourceModel() == m_byPriorityProxy ||
+             (m_sortProxy->sourceModel() == m_folderProxy &&
+              m_folderProxy->sourceModel() == m_byPriorityProxy)) {
     return GroupByMode::SEPARATOR;
   } else if (m_sortProxy->sourceModel() == m_byCategoryProxy) {
     return GroupByMode::CATEGORY;
@@ -255,7 +383,11 @@ std::optional<unsigned int> ModListView::nextMod(unsigned int modIndex) const
       break;
     }
 
-    modIndex = index.data(ModList::IndexRole).toInt();
+    const auto modRole = index.data(ModList::IndexRole);
+    if (!modRole.isValid()) {
+      continue;
+    }
+    modIndex = modRole.toUInt();
 
     ModInfo::Ptr mod = ModInfo::getByIndex(modIndex);
 
@@ -284,7 +416,11 @@ std::optional<unsigned int> ModListView::prevMod(unsigned int modIndex) const
       break;
     }
 
-    modIndex = index.data(ModList::IndexRole).toInt();
+    const auto modRole = index.data(ModList::IndexRole);
+    if (!modRole.isValid()) {
+      continue;
+    }
+    modIndex = modRole.toUInt();
 
     // skip overwrite, backups and separators
     ModInfo::Ptr mod = ModInfo::getByIndex(modIndex);
@@ -344,54 +480,43 @@ QModelIndex ModListView::indexViewToModel(const QModelIndex& index) const
 
 QModelIndexList ModListView::indexViewToModel(const QModelIndexList& index) const
 {
-  return ::indexViewToModel(index, m_core->modList());
+  auto mapped = ::indexViewToModel(index, m_core->modList());
+  mapped.removeIf([](const QModelIndex& i) {
+    return !i.isValid();
+  });
+  return mapped;
 }
 
 QModelIndex ModListView::nextIndex(const QModelIndex& index) const
 {
-  auto* model = index.model();
-  if (!model) {
+  if (!index.isValid()) {
     return {};
   }
-
-  if (model->rowCount(index) > 0) {
-    return model->index(0, index.column(), index);
+  if (const auto firstChild = model()->index(0, 0, index); firstChild.isValid()) {
+    return firstChild;
   }
-
-  if (index.parent().isValid()) {
-    if (index.row() + 1 < model->rowCount(index.parent())) {
-      return index.model()->index(index.row() + 1, index.column(), index.parent());
-    } else {
-      return index.model()->index((index.parent().row() + 1) %
-                                      model->rowCount(index.parent().parent()),
-                                  index.column(), index.parent().parent());
-      ;
+  for (auto current = index; current.isValid(); current = current.parent()) {
+    if (const auto next = current.siblingAtRow(current.row() + 1); next.isValid()) {
+      return next;
     }
-  } else {
-    return index.model()->index((index.row() + 1) % model->rowCount(index.parent()),
-                                index.column(), index.parent());
   }
+  return model()->index(0, 0);
 }
 
 QModelIndex ModListView::prevIndex(const QModelIndex& index) const
 {
+  if (!index.isValid()) {
+    return {};
+  }
   if (index.row() == 0 && index.parent().isValid()) {
     return index.parent();
   }
-
-  auto* model = index.model();
-  if (!model) {
-    return {};
+  auto previous = index.row() == 0 ? model()->index(model()->rowCount() - 1, 0)
+                                   : index.siblingAtRow(index.row() - 1);
+  while (model()->rowCount(previous) > 0) {
+    previous = model()->index(model()->rowCount(previous) - 1, 0, previous);
   }
-
-  auto prev = model->index((index.row() - 1) % model->rowCount(index.parent()),
-                           index.column(), index.parent());
-
-  if (model->rowCount(prev) > 0) {
-    return model->index(model->rowCount(prev) - 1, index.column(), prev);
-  }
-
-  return prev;
+  return previous;
 }
 
 std::pair<QModelIndex, QModelIndexList> ModListView::selected() const
@@ -435,27 +560,45 @@ void ModListView::scrollToAndSelect(const QModelIndexList& indexes,
   });
 }
 
+QAbstractItemModel* ModListView::separatorStateModel() const
+{
+  return m_sortProxy->sourceModel() == m_folderProxy ? m_folderProxy->sourceModel()
+                                                     : m_sortProxy->sourceModel();
+}
+
 void ModListView::refreshExpandedItems()
 {
-  auto* model = m_sortProxy->sourceModel();
-  for (auto i = 0; i < model->rowCount(); ++i) {
-    auto idx = model->index(i, 0);
-    if (!m_collapsed[model].contains(idx.data(Qt::DisplayRole).toString())) {
-      setExpanded(m_sortProxy->mapFromSource(idx), true);
+  auto* source = m_sortProxy->sourceModel();
+  if (!source) {
+    return;
+  }
+  const auto& collapsed = m_collapsed[separatorStateModel()];
+  const QScopedValueRollback guard(m_restoringFolderExpansion, true);
+  for (const auto& item : flatIndex(source)) {
+    const auto viewItem = m_sortProxy->mapFromSource(item);
+    if (!viewItem.isValid() || model()->rowCount(viewItem) == 0) {
+      continue;
+    }
+    if (const auto id = item.data(ModListFolderProxy::FolderIdRole); id.isValid()) {
+      setExpanded(viewItem, !m_folderProxy->isCollapsed(id.toString()));
+    } else {
+      setExpanded(viewItem, !collapsed.contains(item.data().toString()));
     }
   }
 }
 
 void ModListView::onModPrioritiesChanged(const QModelIndexList& indices)
 {
-  // expand separator whose priority has changed and parents
-  for (auto index : indices) {
-    auto idx = indexModelToView(index);
-    if (hasCollapsibleSeparators() && model()->hasChildren(idx)) {
-      setExpanded(idx, true);
-    }
-    if (idx.parent().isValid()) {
-      setExpanded(idx.parent(), true);
+  // A folder move already restores expansion after rebuilding its tree.
+  if (!m_folderProxy->sourceModel()) {
+    for (auto index : indices) {
+      const auto idx = indexModelToView(index);
+      if (hasCollapsibleSeparators() && model()->hasChildren(idx)) {
+        setExpanded(idx, true);
+      }
+      if (idx.parent().isValid()) {
+        setExpanded(idx.parent(), true);
+      }
     }
   }
 
@@ -626,7 +769,10 @@ void ModListView::onExternalFolderDropped(const QUrl& url, int priority)
 
 bool ModListView::moveSelection(int key)
 {
-  auto rows = selectionModel()->selectedRows();
+  const auto rows = selectionModel()->selectedRows();
+  if (rows.isEmpty() || std::ranges::any_of(rows, isModFolder)) {
+    return false;
+  }
   const QPersistentModelIndex current(key == Qt::Key_Up ? rows.first() : rows.last());
 
   int offset = key == Qt::Key_Up ? -1 : 1;
@@ -643,7 +789,10 @@ bool ModListView::moveSelection(int key)
 
 bool ModListView::removeSelection()
 {
-  m_actions->removeMods(indexViewToModel(selectionModel()->selectedRows()));
+  const auto mods = indexViewToModel(selectionModel()->selectedRows());
+  if (!mods.isEmpty()) {
+    m_actions->removeMods(mods);
+  }
   return true;
 }
 
@@ -658,44 +807,59 @@ bool ModListView::toggleSelectionState()
 
 void ModListView::updateGroupByProxy()
 {
-  int groupIndex      = ui.groupBy->currentIndex();
-  auto* previousModel = m_sortProxy->sourceModel();
+  const int groupIndex   = ui.groupBy->currentIndex();
+  auto* previousModel    = m_sortProxy->sourceModel();
+  auto* previousBase     = m_folderProxy->sourceModel();
+  const bool byPriority  = sortColumn() == ModList::COL_PRIORITY;
+  const auto order       = byPriority ? sortOrder() : Qt::AscendingOrder;
+  const bool collapsible = groupIndex == GroupBy::NONE && byPriority &&
+                           m_core->settings().interface().collapsibleSeparators(order);
 
-  QAbstractItemModel* nextModel = m_core->modList();
-  if (groupIndex == GroupBy::CATEGORY) {
-    nextModel = m_byCategoryProxy;
-  } else if (groupIndex == GroupBy::NEXUS_ID) {
-    nextModel = m_byNexusIdProxy;
-  } else if (m_core->settings().interface().collapsibleSeparators(
-                 m_sortProxy->sortOrder()) &&
-             m_sortProxy->sortColumn() == ModList::COL_PRIORITY) {
-    m_byPriorityProxy->setSortOrder(m_sortProxy->sortOrder());
-    nextModel = m_byPriorityProxy;
+  QAbstractItemModel* baseModel = m_core->modList();
+  if (collapsible) {
+    m_byPriorityProxy->setSortOrder(order);
+    if (!m_byPriorityProxy->sourceModel()) {
+      m_byPriorityProxy->setSourceModel(baseModel);
+    }
+    baseModel = m_byPriorityProxy;
   }
 
+  QAbstractItemModel* nextModel = baseModel;
+  if (m_folderProxy->hasFolders()) {
+    m_folderProxy->setSortOrder(order);
+    m_folderProxy->setSourceModel(baseModel);
+    nextModel = m_folderProxy;
+  }
+
+  auto* grouping = groupIndex == GroupBy::CATEGORY   ? m_byCategoryProxy
+                   : groupIndex == GroupBy::NEXUS_ID ? m_byNexusIdProxy
+                                                     : nullptr;
+  if (grouping) {
+    if (grouping->sourceModel() != nextModel) {
+      grouping->setSourceModel(nextModel);
+    }
+    nextModel = grouping;
+  }
   if (nextModel != previousModel) {
-
-    if (auto* proxy = dynamic_cast<QAbstractProxyModel*>(nextModel)) {
-      proxy->setSourceModel(m_core->modList());
-    }
     m_sortProxy->setSourceModel(nextModel);
-
-    // reset the source model of the old proxy because we do not want to
-    // react to signals
-    //
-    if (auto* proxy = qobject_cast<QAbstractProxyModel*>(previousModel)) {
-      proxy->setSourceModel(nullptr);
+    if (auto* previousGrouping = qobject_cast<QtGroupingProxy*>(previousModel)) {
+      previousGrouping->setSourceModel(nullptr);
     }
+  }
 
-    // expand items previously expanded
+  if (!m_folderProxy->hasFolders()) {
+    m_folderProxy->setSourceModel(nullptr);
+  }
+  if (!collapsible && m_byPriorityProxy->sourceModel()) {
+    m_byPriorityProxy->setSourceModel(nullptr);
+  }
+
+  if (nextModel != previousModel || previousBase != m_folderProxy->sourceModel()) {
     refreshExpandedItems();
-
     if (hasCollapsibleSeparators()) {
       ui.filterSeparators->setCurrentIndex(ModListSortProxy::SeparatorFilter);
-      ui.filterSeparators->setEnabled(false);
-    } else {
-      ui.filterSeparators->setEnabled(true);
     }
+    ui.filterSeparators->setEnabled(!hasCollapsibleSeparators());
   }
 }
 
@@ -737,25 +901,35 @@ void ModListView::setup(OrganizerCore& core, CategoryFactory& factory, MainWindo
   // proxy for various group by
   m_byPriorityProxy =
       new ModListByPriorityProxy(core.currentProfile().get(), core, this);
-  m_byCategoryProxy = new QtGroupingProxy(QModelIndex(), ModList::COL_CATEGORY,
-                                          ModList::GroupingRole, 0, ModList::AggrRole);
-  m_byNexusIdProxy  = new QtGroupingProxy(
+  m_folderProxy = new ModListFolderProxy(core, this);
+  m_folderProxy->setProfile(core.currentProfile().get());
+  m_byCategoryProxy =
+      new ModListGroupingProxy(QModelIndex(), ModList::COL_CATEGORY,
+                               ModList::GroupingRole, 0, ModList::AggrRole);
+  m_byNexusIdProxy = new ModListGroupingProxy(
       QModelIndex(), ModList::COL_MODID, ModList::GroupingRole,
       QtGroupingProxy::FLAG_NOGROUPNAME | QtGroupingProxy::FLAG_NOSINGLE,
       ModList::AggrRole);
 
   // we need to store the expanded/collapsed state of all items and restore them 1) when
   // switching proxies, 2) when filtering and 3) when reseting the mod list.
-  connect(this, &QTreeView::expanded, [=](const QModelIndex& index) {
-    auto it = m_collapsed[m_sortProxy->sourceModel()].find(
-        index.data(Qt::DisplayRole).toString());
-    if (it != m_collapsed[m_sortProxy->sourceModel()].end()) {
-      m_collapsed[m_sortProxy->sourceModel()].erase(it);
+  connect(this, &QTreeView::expanded, [this](const QModelIndex& index) {
+    if (const auto id = index.data(ModListFolderProxy::FolderIdRole); id.isValid()) {
+      if (!m_restoringFolderExpansion) {
+        m_folderProxy->setFolderCollapsed(id.toString(), false);
+      }
+    } else {
+      m_collapsed[separatorStateModel()].erase(index.data().toString());
     }
   });
-  connect(this, &QTreeView::collapsed, [=](const QModelIndex& index) {
-    m_collapsed[m_sortProxy->sourceModel()].insert(
-        index.data(Qt::DisplayRole).toString());
+  connect(this, &QTreeView::collapsed, [this](const QModelIndex& index) {
+    if (const auto id = index.data(ModListFolderProxy::FolderIdRole); id.isValid()) {
+      if (!m_restoringFolderExpansion) {
+        m_folderProxy->setFolderCollapsed(id.toString(), true);
+      }
+    } else {
+      m_collapsed[separatorStateModel()].insert(index.data().toString());
+    }
   });
 
   // the top-level proxy
@@ -766,12 +940,8 @@ void ModListView::setup(OrganizerCore& core, CategoryFactory& factory, MainWindo
   });
 
   // update the proxy when changing the sort column/direction and the group
-  connect(m_sortProxy, &QAbstractItemModel::layoutAboutToBeChanged,
-          [this](auto&& parents, auto&& hint) {
-            if (hint == QAbstractItemModel::VerticalSortHint) {
-              updateGroupByProxy();
-            }
-          });
+  connect(m_sortProxy, &ModListSortProxy::sortChanged, this,
+          &ModListView::updateGroupByProxy);
   connect(ui.groupBy, QOverload<int>::of(&QComboBox::currentIndexChanged),
           [=](int index) {
             updateGroupByProxy();
@@ -850,6 +1020,18 @@ void ModListView::setup(OrganizerCore& core, CategoryFactory& factory, MainWindo
         m_core->installArchive(url.toLocalFile(), priority, false, nullptr);
       },
       Qt::QueuedConnection);
+  connect(
+      m_folderProxy, &ModListFolderProxy::externalArchiveDroppedOnFolder, this,
+      [=](const QUrl& url, int priority, const QString& folderId) {
+        setWindowState(Qt::WindowActive);
+        const auto mod =
+            m_core->installArchive(url.toLocalFile(), priority, false, nullptr);
+        if (mod && !m_folderProxy->addModToFolder(folderId, mod->internalName())) {
+          log::error("could not add installed mod '{}' to mod folder '{}'",
+                     mod->internalName(), folderId);
+        }
+      },
+      Qt::QueuedConnection);
   connect(m_core->modList(), &ModList::externalFolderDropped, this,
           &ModListView::onExternalFolderDropped);
 
@@ -879,7 +1061,7 @@ void ModListView::setup(OrganizerCore& core, CategoryFactory& factory, MainWindo
     m_filters->clearSelection();
   });
   connect(m_sortProxy, &ModListSortProxy::filterInvalidated, [=]() {
-    if (hasCollapsibleSeparators()) {
+    if (hasCollapsibleSeparators() || m_folderProxy->sourceModel()) {
       refreshExpandedItems();
     }
   });
@@ -890,7 +1072,13 @@ void ModListView::restoreState(const Settings& s)
   s.geometry().restoreState(header());
 
   s.widgets().restoreIndex(ui.groupBy);
-  s.widgets().restoreTreeExpandState(this);
+  {
+    const QScopedValueRollback guard(m_restoringFolderExpansion, true);
+    s.widgets().restoreTreeExpandState(this);
+  }
+  if (m_folderProxy->sourceModel()) {
+    refreshExpandedItems();
+  }
 
   m_filters->restoreState(s);
 }
@@ -910,8 +1098,8 @@ QRect ModListView::visualRect(const QModelIndex& index) const
   // this shift the visualRect() from QTreeView to match the new actual
   // zone after removing indentation (see the ModListStyledItemDelegate)
   QRect rect = QTreeView::visualRect(index);
-  if (hasCollapsibleSeparators() && index.column() == 0 && index.isValid() &&
-      index.parent().isValid()) {
+  if (hasCollapsibleSeparators() && index.column() == 0 &&
+      unindentSeparatorChild(index)) {
     rect.adjust(-indentation(), 0, 0, 0);
   }
   return rect;
@@ -928,7 +1116,7 @@ void ModListView::drawBranches(QPainter* painter, const QRect& rect,
   // shift it here.
   //
   QRect r(rect);
-  if (hasCollapsibleSeparators() && index.parent().isValid()) {
+  if (hasCollapsibleSeparators() && unindentSeparatorChild(index)) {
     r.adjust(-indentation(), 0, 0 - indentation(), 0);
   }
   QTreeView::drawBranches(painter, r, index);
@@ -960,10 +1148,267 @@ QModelIndexList ModListView::selectedIndexes() const
   return m_inDragMoveEvent ? QModelIndexList() : QTreeView::selectedIndexes();
 }
 
+bool ModListView::canCreateModFolder() const
+{
+  return m_core && m_core->currentProfile();
+}
+
+void ModListView::createModFolder(const QModelIndex& before)
+{
+  if (!canCreateModFolder()) {
+    return;
+  }
+  const auto beforeId = before.data(ModListFolderProxy::FolderIdRole).toString();
+  const QPersistentModelIndex beforeMod(indexViewToModel(before));
+  auto* const profile = m_core->currentProfile().get();
+  bool accepted       = false;
+  const auto name =
+      QInputDialog::getText(this, tr("Create Mod Folder..."), tr("Folder name:"),
+                            QLineEdit::Normal, {}, &accepted)
+          .trimmed();
+  if (!accepted || name.isEmpty() || profile != m_core->currentProfile().get()) {
+    return;
+  }
+
+  if (!m_folderProxy->sourceModel()) {
+    m_folderProxy->setSortOrder(
+        sortColumn() == ModList::COL_PRIORITY ? sortOrder() : Qt::AscendingOrder);
+    m_folderProxy->setSourceModel(
+        hasCollapsibleSeparators() ? static_cast<QAbstractItemModel*>(m_byPriorityProxy)
+                                   : m_core->modList());
+  }
+  auto insertion = m_folderProxy->folderIndex(beforeId);
+  if (beforeMod.isValid()) {
+    const auto baseIndex = m_folderProxy->sourceModel() == m_byPriorityProxy
+                               ? m_byPriorityProxy->mapFromSource(beforeMod)
+                               : QModelIndex(beforeMod);
+    insertion            = m_folderProxy->mapFromSource(baseIndex);
+  }
+  const auto id = m_folderProxy->createFolder(name, insertion);
+  updateGroupByProxy();
+  selectModFolder(id);
+}
+
+void ModListView::selectModFolder(const QString& id)
+{
+  auto index = m_folderProxy->folderIndex(id);
+  if (auto* grouping = qobject_cast<QtGroupingProxy*>(m_sortProxy->sourceModel())) {
+    index = grouping->mapFromSource(index);
+    if (index.parent().isValid()) {
+      expand(m_sortProxy->mapFromSource(index.parent()));
+    }
+  }
+  index = m_sortProxy->mapFromSource(index);
+  if (index.isValid()) {
+    scrollToAndSelect(index);
+  }
+}
+
+bool ModListView::hasModFolders() const
+{
+  return m_folderProxy && m_folderProxy->hasFolders();
+}
+
+void ModListView::sendModsToFolder(const QModelIndexList& mods)
+{
+  if (mods.isEmpty() || !hasModFolders()) {
+    return;
+  }
+  auto* const profile = m_core->currentProfile().get();
+
+  QStringList names, ids;
+  // The folder model keeps priority order and includes folders hidden by filters.
+  for (int row = 0; row < m_folderProxy->rowCount(); ++row) {
+    const auto item = m_folderProxy->index(row, 0);
+    const auto id   = item.data(ModListFolderProxy::FolderIdRole);
+    if (id.isValid()) {
+      names.append(item.data().toString());
+      ids.append(id.toString());
+    }
+  }
+  if (ids.isEmpty()) {
+    return;
+  }
+
+  QList<QPersistentModelIndex> selected;
+  for (const auto& mod : mods) {
+    selected.append(QPersistentModelIndex(mod));
+  }
+
+  ListDialog dialog(this);
+  dialog.setWindowTitle(tr("Select a mod folder..."));
+  dialog.setChoices(names);
+  if (dialog.exec() != QDialog::Accepted || profile != m_core->currentProfile().get()) {
+    return;
+  }
+  const int choice = dialog.getChoiceIndex();
+  if (choice < 0) {
+    return;
+  }
+  const auto id     = ids.at(choice);
+  const auto folder = m_folderProxy->folderIndex(id);
+  if (!folder.isValid()) {
+    return;
+  }
+
+  QModelIndexList moving;
+  for (const auto& mod : selected) {
+    const auto base = m_folderProxy->sourceModel() == m_byPriorityProxy
+                          ? m_byPriorityProxy->mapFromSource(mod)
+                          : QModelIndex(mod);
+    const auto item = m_folderProxy->mapFromSource(base);
+    if (!item.isValid()) {
+      return;
+    }
+    moving.append(item);
+  }
+
+  // Treat the command exactly like dropping the selected mods onto the folder.
+  const std::unique_ptr<QMimeData> mime(m_folderProxy->mimeData(moving));
+  if (mime && m_folderProxy->dropMimeData(mime.get(), Qt::MoveAction, -1, -1, folder)) {
+    selectModFolder(id);
+  }
+}
+
+void ModListView::moveModFolder(const QString& id, int priority)
+{
+  if (m_folderProxy->moveFolderToPriority(id, priority)) {
+    selectModFolder(id);
+  }
+}
+
+void ModListView::showModFolderInformation(const QString& id)
+{
+  const auto folder = m_folderProxy->folderIndex(id);
+  if (!folder.isValid()) {
+    return;
+  }
+
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Mod Folder Information"));
+  auto* layout   = new QVBoxLayout(&dialog);
+  auto* contents = new QTreeWidget(&dialog);
+  contents->setHeaderLabel(tr("Contents of \"%1\"").arg(folder.data().toString()));
+  contents->setEditTriggers(QAbstractItemView::NoEditTriggers);
+
+  const auto addChildren = [&](auto&& addChildren, const QModelIndex& parent,
+                               QTreeWidgetItem* item) -> void {
+    for (int row = 0; row < m_folderProxy->rowCount(parent); ++row) {
+      const auto child = m_folderProxy->index(row, 0, parent);
+      auto* entry      = new QTreeWidgetItem(item, {child.data().toString()});
+      addChildren(addChildren, child, entry);
+    }
+  };
+  addChildren(addChildren, folder, contents->invisibleRootItem());
+  contents->expandAll();
+  layout->addWidget(contents);
+  if (contents->topLevelItemCount() == 0) {
+    layout->addWidget(new QLabel(tr("This mod folder is empty."), &dialog));
+  }
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  layout->addWidget(buttons);
+  dialog.resize(480, 360);
+  dialog.exec();
+}
+
+void ModListView::showModFolderMenu(const QModelIndex& index, const QPoint& pos)
+{
+  const QPersistentModelIndex header(index.siblingAtColumn(ModList::COL_NAME));
+  const auto id      = header.data(ModListFolderProxy::FolderIdRole).toString();
+  const auto oldName = header.data().toString();
+  const auto color   = header.data(Qt::BackgroundRole).value<QColor>();
+  QMenu menu(this);
+  auto* global = new ModListGlobalContextMenu(*m_core, this, header, &menu);
+  global->setTitle(ModListContextMenu::tr("All Mods"));
+  menu.addMenu(global);
+
+  if (model()->hasChildren(header)) {
+    menu.addSeparator();
+    menu.addAction(ModListContextMenu::tr("Collapse all"), this,
+                   &QTreeView::collapseAll);
+    const bool expanded = isExpanded(header);
+    menu.addAction(ModListContextMenu::tr("Collapse others"), this,
+                   [this, header, expanded] {
+                     collapseAll();
+                     setExpanded(header, expanded);
+                   });
+    menu.addAction(ModListContextMenu::tr("Expand all"), this, &QTreeView::expandAll);
+  }
+
+  menu.addSeparator();
+  menu.addAction(tr("Rename Mod Folder..."), this, [this, header] {
+    edit(header);
+  });
+  menu.addAction(tr("Remove Mod Folder..."), this, [this, id, oldName] {
+    if (QMessageBox::question(
+            this, tr("Remove Mod Folder"),
+            tr("Remove the folder \"%1\" and keep its contents in the mod list?")
+                .arg(oldName)) == QMessageBox::Yes) {
+      m_folderProxy->removeFolder(id);
+      updateGroupByProxy();
+    }
+  });
+
+  if (sortColumn() == ModList::COL_PRIORITY) {
+    menu.addSeparator();
+    auto* send = menu.addMenu(ModListContextMenu::tr("Send to... "));
+    send->addAction(ModListContextMenu::tr("Lowest priority"), this, [this, id] {
+      moveModFolder(id, Profile::MinimumPriority);
+    });
+    send->addAction(ModListContextMenu::tr("Highest priority"), this, [this, id] {
+      moveModFolder(id, Profile::MaximumPriority);
+    });
+    send->addAction(ModListContextMenu::tr("Priority..."), this, [this, id] {
+      const auto profile = m_core->currentProfile();
+      if (!profile) {
+        return;
+      }
+      bool accepted      = false;
+      const int priority = QInputDialog::getInt(
+          this, ModListViewActions::tr("Set Priority"),
+          tr("Set the priority of the mod folder"), 0, 0,
+          static_cast<int>(profile->numRegularMods()), 1, &accepted);
+      if (accepted && profile == m_core->currentProfile()) {
+        moveModFolder(id, priority);
+      }
+    });
+  }
+
+  menu.addSeparator();
+  menu.addAction(tr("Select Color..."), this, [=, this] {
+    const auto chosen =
+        QColorDialog::getColor(color.isValid() ? color : palette().base().color(), this,
+                               tr("Select Color..."), QColorDialog::ShowAlphaChannel);
+    if (chosen.isValid()) {
+      m_folderProxy->setFolderColor(id, chosen);
+      verticalScrollBar()->update();
+    }
+  });
+  if (color.isValid()) {
+    menu.addAction(tr("Reset Color"), this, [=, this] {
+      m_folderProxy->setFolderColor(id, {});
+      verticalScrollBar()->update();
+    });
+  }
+  menu.addSeparator();
+  auto* information =
+      menu.addAction(ModListContextMenu::tr("Information..."), this, [this, id] {
+        showModFolderInformation(id);
+      });
+  menu.setDefaultAction(information);
+  menu.exec(viewport()->mapToGlobal(pos));
+}
+
 void ModListView::onCustomContextMenuRequested(const QPoint& pos)
 {
   try {
-    QModelIndex contextIdx = indexViewToModel(indexAt(pos));
+    const auto clicked = indexAt(pos);
+    if (isModFolder(clicked)) {
+      showModFolderMenu(clicked, pos);
+      return;
+    }
+    const auto contextIdx = indexViewToModel(clicked);
 
     if (!contextIdx.isValid()) {
       // no selection
@@ -981,6 +1426,21 @@ void ModListView::onCustomContextMenuRequested(const QPoint& pos)
 
 void ModListView::onDoubleClicked(const QModelIndex& index)
 {
+  if (isModFolder(index)) {
+    if (index.column() == ModList::COL_NAME) {
+      // The tree view clears its delayed single-click edit after this signal.
+      QTimer::singleShot(0, this, [this, header = QPersistentModelIndex(index)] {
+        if (header.isValid()) {
+          edit(header);
+        }
+      });
+    } else {
+      const auto header = index.siblingAtColumn(ModList::COL_NAME);
+      setExpanded(header, !isExpanded(header));
+    }
+    return;
+  }
+
   if (!index.isValid()) {
     return;
   }
@@ -1104,7 +1564,10 @@ void ModListView::refreshMarkersAndPlugins()
   // highlight plugins
   std::vector<unsigned int> modIndices;
   for (auto& idx : indexes) {
-    modIndices.push_back(idx.data(ModList::IndexRole).toInt());
+    const auto mod = idx.data(ModList::IndexRole);
+    if (mod.isValid()) {
+      modIndices.push_back(mod.toUInt());
+    }
   }
   m_core->pluginList()->highlightPlugins(modIndices, *m_core->directoryStructure());
   ui.pluginList->verticalScrollBar()->repaint();
@@ -1127,7 +1590,11 @@ void ModListView::setHighlightedMods(const std::set<QString>& modNames)
 
 QColor ModListView::markerColor(const QModelIndex& index) const
 {
-  unsigned int modIndex = index.data(ModList::IndexRole).toInt();
+  const auto mod = index.data(ModList::IndexRole);
+  if (!mod.isValid()) {
+    return {};
+  }
+  const unsigned int modIndex = mod.toUInt();
   bool highlight = m_markers.highlight.find(modIndex) != m_markers.highlight.end();
   bool overwrite = m_markers.overwrite.find(modIndex) != m_markers.overwrite.end();
   bool archiveOverwrite =
@@ -1199,9 +1666,11 @@ std::vector<ModInfo::EFlag> ModListView::modFlags(const QModelIndex& index,
 
     // combine the child conflicts
     std::set eFlags(flags.begin(), flags.end());
-    for (int i = 0; i < model()->rowCount(index); ++i) {
-      auto cIndex =
-          model()->index(i, index.column(), index).data(ModList::IndexRole).toInt();
+    for (int i = 0; i < model()->rowCount(index.siblingAtColumn(0)); ++i) {
+      auto cIndex = model()
+                        ->index(i, index.column(), index.siblingAtColumn(0))
+                        .data(ModList::IndexRole)
+                        .toInt();
       auto cFlags = ModInfo::getByIndex(cIndex)->getFlags();
       eFlags.insert(cFlags.begin(), cFlags.end());
     }
@@ -1232,9 +1701,11 @@ std::vector<ModInfo::EConflictFlag> ModListView::conflictFlags(const QModelIndex
 
     // combine the child conflicts
     std::set<ModInfo::EConflictFlag> eFlags(flags.begin(), flags.end());
-    for (int i = 0; i < model()->rowCount(index); ++i) {
-      auto cIndex =
-          model()->index(i, index.column(), index).data(ModList::IndexRole).toInt();
+    for (int i = 0; i < model()->rowCount(index.siblingAtColumn(0)); ++i) {
+      auto cIndex = model()
+                        ->index(i, index.column(), index.siblingAtColumn(0))
+                        .data(ModList::IndexRole)
+                        .toInt();
       auto cFlags = ModInfo::getByIndex(cIndex)->getConflictFlags();
       eFlags.insert(cFlags.begin(), cFlags.end());
     }
@@ -1268,9 +1739,11 @@ std::set<int> ModListView::contents(const QModelIndex& index,
 
     // combine the child contents
     std::set eContents(contents.begin(), contents.end());
-    for (int i = 0; i < model()->rowCount(index); ++i) {
-      auto cIndex =
-          model()->index(i, index.column(), index).data(ModList::IndexRole).toInt();
+    for (int i = 0; i < model()->rowCount(index.siblingAtColumn(0)); ++i) {
+      auto cIndex    = model()
+                           ->index(i, index.column(), index.siblingAtColumn(0))
+                           .data(ModList::IndexRole)
+                           .toInt();
       auto cContents = ModInfo::getByIndex(cIndex)->getContents();
       eContents.insert(cContents.begin(), cContents.end());
     }
@@ -1502,7 +1975,7 @@ bool ModListView::event(QEvent* event)
     if (keyEvent->modifiers() == Qt::ControlModifier) {
       // ctrl+enter open explorer
       if (keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter) {
-        if (selectionModel()->selectedRows().count() == 1) {
+        if (selectionModel()->selectedRows().count() == 1 && !isModFolder(index)) {
           m_actions->openExplorer({indexViewToModel(index)});
           return true;
         }

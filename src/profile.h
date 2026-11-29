@@ -72,7 +72,8 @@ public:
    * @param filter save game filter. Defaults to &lt;no filter&gt;.
    **/
   Profile(const QString& name, MOBase::IPluginGame const* gamePlugin,
-          GameFeatures const& features, bool useDefaultSettings);
+          GameFeatures const& features, bool useDefaultSettings,
+          const Profile* modFolderSource = nullptr);
 
   /**
    * @brief constructor
@@ -258,7 +259,7 @@ public:
    *
    * @return map of indexes by priority
    **/
-  const std::map<int, unsigned int>& getAllIndexesByPriority()
+  const std::map<int, unsigned int>& getAllIndexesByPriority() const
   {
     return m_ModIndexByPriority;
   }
@@ -271,6 +272,7 @@ public:
    * @return number of mods for which the profile has status information
    **/
   size_t numMods() const { return m_ModStatus.size(); }
+  size_t numRegularMods() const { return m_NumRegularMods; }
 
   /**
    * @brief enable or disable a mod
@@ -303,6 +305,9 @@ public:
   // set)
   //
   bool setModPriority(unsigned int index, int& newPriority);
+
+  // Apply a complete ascending order of the mods with user-controlled priorities.
+  bool setModOrder(const std::vector<unsigned int>& order);
 
   /**
    * @brief determine if a mod is enabled

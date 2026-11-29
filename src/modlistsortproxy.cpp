@@ -22,6 +22,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "modinfo.h"
 #include "modlistbypriorityproxy.h"
 #include "modlistdropinfo.h"
+#include "modlistfolderproxy.h"
 #include "organizercore.h"
 #include "profile.h"
 #include "qtgroupingproxy.h"
@@ -49,6 +50,16 @@ ModListSortProxy::ModListSortProxy(Profile* profile, OrganizerCore* organizer)
 void ModListSortProxy::setProfile(Profile* profile)
 {
   m_Profile = profile;
+}
+
+void ModListSortProxy::sort(int column, Qt::SortOrder order)
+{
+  const auto previousColumn = sortColumn();
+  const auto previousOrder  = sortOrder();
+  QSortFilterProxyModel::sort(column, order);
+  if (sortColumn() != previousColumn || sortOrder() != previousOrder) {
+    emit sortChanged();
+  }
 }
 
 void ModListSortProxy::updateFilterActive()
@@ -97,12 +108,45 @@ unsigned long ModListSortProxy::conflictFlagsId(
 
 bool ModListSortProxy::lessThan(const QModelIndex& left, const QModelIndex& right) const
 {
+  const auto* grouping = qobject_cast<QtGroupingProxy*>(sourceModel());
+  const auto* rows     = grouping ? grouping->sourceModel() : sourceModel();
+  if (qobject_cast<const ModListFolderProxy*>(rows)) {
+    if (left.column() == ModList::COL_PRIORITY) {
+      // The folder model already lays out priorities in the view's sort direction.
+      // A synthetic category/Nexus group takes the position of its first member.
+      const auto position = [grouping](const QModelIndex& index) {
+        if (!grouping) {
+          return index.row();
+        }
+        auto item = grouping->mapToSource(index);
+        if (!item.isValid()) {
+          item = grouping->mapToSource(grouping->index(0, 0, index.siblingAtColumn(0)));
+        }
+        return item.row();
+      };
+      return sortOrder() == Qt::AscendingOrder ? position(left) < position(right)
+                                               : position(left) > position(right);
+    }
+
+    if (left.column() == ModList::COL_NAME) {
+      return QString::compare(left.data().toString(), right.data().toString(),
+                              Qt::CaseInsensitive) < 0;
+    }
+
+    const bool leftFolder  = left.data(ModListFolderProxy::FolderIdRole).isValid();
+    const bool rightFolder = right.data(ModListFolderProxy::FolderIdRole).isValid();
+    if (leftFolder || rightFolder) {
+      // Folder headers do not have mod metadata to sort on.
+      return !leftFolder && rightFolder;
+    }
+  }
+
   if (sourceModel()->hasChildren(left) || sourceModel()->hasChildren(right)) {
     // when sorting by priority, we do not want to use the parent lessThan because
     // it uses the display role which can be inconsistent (e.g. for backups)
     if (sortColumn() != ModList::COL_PRIORITY) {
       return QSortFilterProxyModel::lessThan(left, right);
-    } else if (qobject_cast<QtGroupingProxy*>(sourceModel())) {
+    } else if (grouping) {
       // if the underlying proxy is a QtGroupingProxy we need to rely on
       // Qt::DisplayRole because the other roles are not correctly handled
       // by that kind of proxy
@@ -575,14 +619,27 @@ bool ModListSortProxy::filterAcceptsRow(int source_row, const QModelIndex& paren
     return false;
   }
 
-  if (source_row >= static_cast<int>(m_Profile->numMods())) {
-    log::warn("invalid row index: {}", source_row);
-    return false;
-  }
-
   QModelIndex idx = sourceModel()->index(source_row, 0, parent);
   if (!idx.isValid()) {
     log::debug("invalid mod index");
+    return false;
+  }
+
+  if (idx.data(ModListFolderProxy::FolderIdRole).isValid()) {
+    if (!m_FilterActive || m_FilterSeparators == SeparatorShow) {
+      return true;
+    }
+    if (m_FilterSeparators == SeparatorFilter && m_Criteria.empty() &&
+        !m_Filter.isEmpty() &&
+        idx.data().toString().contains(m_Filter, Qt::CaseInsensitive)) {
+      return true;
+    }
+    // A matching mod still needs its folder as an ancestor in the filtered tree.
+    for (int i = 0; i < sourceModel()->rowCount(idx); ++i) {
+      if (filterAcceptsRow(i, idx)) {
+        return true;
+      }
+    }
     return false;
   }
 
@@ -612,13 +669,17 @@ bool ModListSortProxy::filterAcceptsRow(int source_row, const QModelIndex& paren
   } else {
     bool modEnabled =
         idx.sibling(source_row, 0).data(Qt::CheckStateRole).toInt() == Qt::Checked;
-    return filterMatchesMod(ModInfo::getByIndex(index), modEnabled);
+    return index < ModInfo::getNumMods() &&
+           filterMatchesMod(ModInfo::getByIndex(index), modEnabled);
   }
 }
 
 bool ModListSortProxy::sourceIsByPriorityProxy() const
 {
-  return dynamic_cast<ModListByPriorityProxy*>(sourceModel()) != nullptr;
+  const auto* grouping = qobject_cast<QtGroupingProxy*>(sourceModel());
+  return qobject_cast<ModListByPriorityProxy*>(sourceModel()) ||
+         qobject_cast<ModListFolderProxy*>(grouping ? grouping->sourceModel()
+                                                    : sourceModel());
 }
 
 bool ModListSortProxy::canDropMimeData(const QMimeData* data, Qt::DropAction action,
@@ -682,8 +743,7 @@ bool ModListSortProxy::dropMimeData(const QMimeData* data, Qt::DropAction action
 void ModListSortProxy::setSourceModel(QAbstractItemModel* sourceModel)
 {
   QSortFilterProxyModel::setSourceModel(sourceModel);
-  QAbstractProxyModel* proxy = qobject_cast<QAbstractProxyModel*>(sourceModel);
-  if (proxy != nullptr) {
+  while (auto* proxy = qobject_cast<QAbstractProxyModel*>(sourceModel)) {
     sourceModel = proxy->sourceModel();
   }
   if (sourceModel) {

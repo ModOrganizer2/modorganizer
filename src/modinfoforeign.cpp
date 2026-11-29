@@ -2,12 +2,74 @@
 
 #include "iplugingame.h"
 #include "organizercore.h"
+#include "shared/appconfig.h"
 #include "utility.h"
 
-#include <QApplication>
+#include <QCoreApplication>
+#include <QDir>
+#include <QTranslator>
+#include <set>
 
 using namespace MOBase;
 using namespace MOShared;
+
+namespace
+{
+constexpr auto DlcPrefix       = QT_TRANSLATE_NOOP("ModInfoForeign", "DLC: ");
+constexpr auto CCPrefix        = QT_TRANSLATE_NOOP("ModInfoForeign", "Creation Club: ");
+constexpr auto UnmanagedPrefix = QT_TRANSLATE_NOOP("ModInfoForeign", "Unmanaged: ");
+
+const auto& legacyPrefixes()
+{
+  static const auto prefixes = [] {
+    std::set<std::pair<QString, QString>> aliases;
+    const QDir translations(QCoreApplication::applicationDirPath() + "/translations");
+    const auto pattern =
+        QString::fromStdWString(AppConfig::translationPrefix()) + "_*.qm";
+    // A profile can be read before translators are installed, or after the user
+    // switches languages. Read the old name prefixes from the catalogs directly.
+    for (const auto& file : translations.entryList({pattern}, QDir::Files)) {
+      QTranslator translator;
+      if (!translator.load(translations.absoluteFilePath(file))) {
+        continue;
+      }
+      for (const auto* prefix : {DlcPrefix, CCPrefix, UnmanagedPrefix}) {
+        const auto translated = translator.translate("ModInfoForeign", prefix);
+        const auto internal   = QString::fromLatin1(prefix);
+        if (!translated.isEmpty() && translated != internal) {
+          aliases.emplace(translated, internal);
+        }
+      }
+    }
+    return aliases;
+  }();
+  return prefixes;
+}
+}  // namespace
+
+QString ModInfoForeign::legacyInternalName(const QString& storedName)
+{
+  if (ModInfo::getIndex(storedName) != UINT_MAX) {
+    return {};
+  }
+
+  QString result;
+  for (const auto& [translated, internal] : legacyPrefixes()) {
+    if (!storedName.startsWith(translated)) {
+      continue;
+    }
+    const auto candidate = internal + storedName.mid(translated.size());
+    const auto index     = ModInfo::getIndex(candidate);
+    if (index == UINT_MAX || !ModInfo::getByIndex(index)->isForeign()) {
+      continue;
+    }
+    if (!result.isEmpty() && result != candidate) {
+      return {};  // Do not guess when two different mods match.
+    }
+    result = candidate;
+  }
+  return result;
+}
 
 QDateTime ModInfoForeign::creationTime() const
 {
@@ -52,17 +114,17 @@ ModInfoForeign::ModInfoForeign(const QString& modName, const QString& referenceF
       m_BaseDirectory = directory.absolutePath();
     }
   }
+  const char* prefix = UnmanagedPrefix;
   switch (modType) {
   case ModInfo::EModType::MOD_DLC:
-    m_Name         = tr("DLC: ") + modName;
-    m_InternalName = QString("DLC: ") + modName;
+    prefix = DlcPrefix;
     break;
   case ModInfo::EModType::MOD_CC:
-    m_Name         = tr("Creation Club: ") + modName;
-    m_InternalName = QString("Creation Club: ") + modName;
+    prefix = CCPrefix;
     break;
   default:
-    m_Name         = tr("Unmanaged: ") + modName;
-    m_InternalName = QString("Unmanaged: ") + modName;
+    break;
   }
+  m_Name         = tr(prefix) + modName;
+  m_InternalName = QString::fromLatin1(prefix) + modName;
 }

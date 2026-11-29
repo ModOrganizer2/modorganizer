@@ -53,8 +53,8 @@ Q_DECLARE_METATYPE(Profile::Ptr)
 ProfilesDialog::ProfilesDialog(const QString& profileName, OrganizerCore& organizer,
                                QWidget* parent)
     : TutorableDialog("Profiles", parent), ui(new Ui::ProfilesDialog),
-      m_GameFeatures(organizer.gameFeatures()), m_FailState(false),
-      m_Game(organizer.managedGame()), m_ActiveProfileName("")
+      m_Organizer(organizer), m_GameFeatures(organizer.gameFeatures()),
+      m_FailState(false), m_Game(organizer.managedGame()), m_ActiveProfileName("")
 {
   ui->setupUi(this);
 
@@ -162,8 +162,9 @@ QListWidgetItem* ProfilesDialog::addItem(const QString& name)
 void ProfilesDialog::createProfile(const QString& name, bool useDefaultSettings)
 {
   try {
-    auto profile =
-        Profile::Ptr(new Profile(name, m_Game, m_GameFeatures, useDefaultSettings));
+    const auto source = m_Organizer.currentProfile();
+    auto profile      = Profile::Ptr(
+        new Profile(name, m_Game, m_GameFeatures, useDefaultSettings, source.get()));
     QListWidgetItem* newItem = new QListWidgetItem(name, ui->profilesList);
     newItem->setData(Qt::UserRole, QVariant::fromValue(profile));
     ui->profilesList->addItem(newItem);
@@ -176,9 +177,10 @@ void ProfilesDialog::createProfile(const QString& name, bool useDefaultSettings)
   }
 }
 
-void ProfilesDialog::createProfile(const QString& name, const Profile& reference)
+void ProfilesDialog::createProfile(const QString& name, Profile& reference)
 {
   try {
+    reference.writeModlistNow(true);
     auto profile = Profile::Ptr(Profile::createPtrFrom(name, reference, m_Game));
     QListWidgetItem* newItem = new QListWidgetItem(name, ui->profilesList);
     newItem->setData(Qt::UserRole, QVariant::fromValue(profile));
@@ -216,9 +218,11 @@ void ProfilesDialog::on_copyProfileButton_clicked()
   if (okClicked) {
     if (fixDirectoryName(name)) {
       try {
-        const Profile::Ptr currentProfile =
+        const auto selected =
             ui->profilesList->currentItem()->data(Qt::UserRole).value<Profile::Ptr>();
-        createProfile(name, *currentProfile);
+        const auto active = m_Organizer.currentProfile();
+        createProfile(name, active && active->name() == selected->name() ? *active
+                                                                         : *selected);
       } catch (const std::exception& e) {
         reportError(tr("failed to copy profile: %1").arg(e.what()));
       }

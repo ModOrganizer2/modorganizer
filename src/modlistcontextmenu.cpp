@@ -69,6 +69,11 @@ void ModListGlobalContextMenu::populate(OrganizerCore& core, ModListView* view,
     });
   }
 
+  auto* createFolder = addAction(tr("Create Mod Folder..."), [=] {
+    view->createModFolder(index);
+  });
+  createFolder->setEnabled(view->canCreateModFolder());
+
   if (view->hasCollapsibleSeparators()) {
     addSeparator();
     addAction(tr("Collapse all"), view, &QTreeView::collapseAll);
@@ -224,10 +229,9 @@ ModListContextMenu::ModListContextMenu(const QModelIndex& index, OrganizerCore& 
       m_index(index.model() == view->model() ? view->indexViewToModel(index) : index),
       m_view(view), m_actions(view->actions())
 {
-  if (view->selectionModel()->hasSelection()) {
-    m_selected = view->indexViewToModel(view->selectionModel()->selectedRows());
-  } else {
-    m_selected = {index};
+  m_selected = view->indexViewToModel(view->selectionModel()->selectedRows());
+  if (m_selected.isEmpty()) {
+    m_selected = {m_index};
   }
 
   ModInfo::Ptr info = ModInfo::getByIndex(index.data(ModList::IndexRole).toInt());
@@ -310,7 +314,7 @@ void ModListContextMenu::addSendToContextMenu()
     }
   }
 
-  QMenu* menu = new QMenu(m_view);
+  QMenu* menu = new QMenu(this);
   menu->setTitle(tr("Send to... "));
   menu->addAction(tr("Lowest priority"), [this] {
     m_actions.sendModsToTop(m_selected);
@@ -324,6 +328,10 @@ void ModListContextMenu::addSendToContextMenu()
   menu->addAction(tr("Separator..."), [this] {
     m_actions.sendModsToSeparator(m_selected);
   });
+  auto* folder = menu->addAction(tr("Mod Folder..."), [this] {
+    m_view->sendModsToFolder(m_selected);
+  });
+  folder->setEnabled(m_view->hasModFolders());
   if (overwrite) {
     menu->addAction(tr("First conflict"), [this] {
       m_actions.sendModsToFirstConflict(m_selected);

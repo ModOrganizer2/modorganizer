@@ -12,7 +12,7 @@ find_package(mo2-esptk CONFIG REQUIRED)
 find_package(mo2-dds-header CONFIG REQUIRED)
 find_package(mo2-libbsarch CONFIG REQUIRED)
 
-find_package(Qt6 REQUIRED COMPONENTS WebEngineWidgets WebSockets NetworkAuth)
+find_package(Qt6 REQUIRED COMPONENTS WebEngineWidgets WebSockets NetworkAuth LinguistTools)
 find_package(Boost CONFIG REQUIRED COMPONENTS program_options thread interprocess signals2 uuid accumulators)
 find_package(7zip CONFIG REQUIRED)
 find_package(lz4 CONFIG REQUIRED)
@@ -32,6 +32,30 @@ mo2_add_translations(organizer
 	INSTALL_RELEASE
 	INSTALL_DIRECTORY "${_bin}/translations"
 	SOURCES ${CMAKE_CURRENT_SOURCE_DIR})
+
+# Embed the mod folder catalogs so the executable can use an existing MO2 install.
+set(mod_folder_locales de es fr it ja ko nl_NL pl_PL pt_BR ru sv tr uk zh_CN zh_TW)
+set(mod_folder_ts_files)
+foreach(locale IN LISTS mod_folder_locales)
+	list(APPEND mod_folder_ts_files
+		"${CMAKE_CURRENT_SOURCE_DIR}/translations/modfolders/modfolders_${locale}.ts")
+endforeach()
+qt6_add_lrelease(
+	TS_FILES ${mod_folder_ts_files}
+	LRELEASE_TARGET organizer_modfolders_lrelease
+	QM_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/modfolders"
+	QM_FILES_OUTPUT_VARIABLE mod_folder_qm_files
+	EXCLUDE_FROM_ALL
+	NO_GLOBAL_TARGET
+	OPTIONS -nounfinished)
+set_target_properties(organizer_modfolders_lrelease PROPERTIES
+	FOLDER autogen
+	VS_GLOBAL_ResolveNugetPackages False)
+add_dependencies(organizer organizer_modfolders_lrelease)
+qt6_add_resources(organizer mod_folder_translations
+	PREFIX "/translations/modfolders"
+	BASE "${CMAKE_CURRENT_BINARY_DIR}/modfolders"
+	FILES ${mod_folder_qm_files})
 
 mo2_set_project_to_run_from_install(
 	organizer EXECUTABLE ${CMAKE_INSTALL_PREFIX}/${_bin}/ModOrganizer.exe)
@@ -244,6 +268,8 @@ mo2_add_filter(NAME src/modlist GROUPS
 	modlistdropinfo
 	modlistsortproxy
 	modlistbypriorityproxy
+	modlistfolderproxy
+	modlistfolders
 )
 
 mo2_add_filter(NAME src/modlist/view GROUPS

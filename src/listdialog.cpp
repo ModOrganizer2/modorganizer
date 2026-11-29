@@ -40,32 +40,39 @@ int ListDialog::exec()
 
 void ListDialog::setChoices(QStringList choices)
 {
-  m_Choices = choices;
-  ui->choiceList->clear();
-  ui->choiceList->addItems(m_Choices);
+  m_Choices = std::move(choices);
+  populate({});
 }
 
 QString ListDialog::getChoice() const
 {
-  if (ui->choiceList->selectedItems().length()) {
-    return ui->choiceList->currentItem()->text();
-  } else {
-    return "";
+  const int index = getChoiceIndex();
+  return index >= 0 ? m_Choices.at(index) : QString();
+}
+
+int ListDialog::getChoiceIndex() const
+{
+  const auto* item = ui->choiceList->currentItem();
+  return item && item->isSelected() ? item->data(Qt::UserRole).toInt() : -1;
+}
+
+void ListDialog::populate(const QString& filter)
+{
+  ui->choiceList->clear();
+  for (int i = 0; i < m_Choices.size(); ++i) {
+    const auto& choice = m_Choices.at(i);
+    if (choice.contains(filter, Qt::CaseInsensitive)) {
+      auto* item = new QListWidgetItem(choice, ui->choiceList);
+      item->setData(Qt::UserRole, i);
+    }
   }
 }
 
 void ListDialog::on_filterEdit_textChanged(QString filter)
 {
-  QStringList newChoices;
-  for (auto choice : m_Choices) {
-    if (choice.contains(filter, Qt::CaseInsensitive)) {
-      newChoices << choice;
-    }
-  }
-  ui->choiceList->clear();
-  ui->choiceList->addItems(newChoices);
+  populate(filter);
 
-  if (newChoices.length() == 1) {
+  if (ui->choiceList->count() == 1) {
     QListWidgetItem* item = ui->choiceList->item(0);
     item->setSelected(true);
     ui->choiceList->setCurrentItem(item);

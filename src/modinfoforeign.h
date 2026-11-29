@@ -105,6 +105,9 @@ public:
 
   ModInfo::EModType modType() const { return m_ModType; }
 
+  // Returns a stable name for a legacy localized entry, or an empty string if unknown.
+  static QString legacyInternalName(const QString& storedName);
+
 protected:
   ModInfoForeign(const QString& modName, const QString& referenceFile,
                  const QStringList& archives, ModInfo::EModType modType,

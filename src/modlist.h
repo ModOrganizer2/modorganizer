@@ -133,6 +133,7 @@ public:
   void removeRowForce(int row, const QModelIndex& parent);
 
   void notifyChange(int rowStart, int rowEnd = -1);
+  bool applyModOrder(const std::vector<unsigned int>& order);
   static QString getColumnName(int column);
 
   void changeModPriority(int sourceIndex, int newPriority);

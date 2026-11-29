@@ -25,6 +25,7 @@ class OrganizerCore;
 class MainWindow;
 class Profile;
 class ModListByPriorityProxy;
+class ModListFolderProxy;
 class ModListViewActions;
 class PluginListView;
 
@@ -65,6 +66,11 @@ public:
   // check if collapsible separators are currently used
   //
   bool hasCollapsibleSeparators() const;
+
+  bool canCreateModFolder() const;
+  void createModFolder(const QModelIndex& before = {});
+  bool hasModFolders() const;
+  void sendModsToFolder(const QModelIndexList& mods);
 
   // the column/order by which the mod list is currently sorted
   //
@@ -313,6 +319,11 @@ private:  // private functions
   // refresh stored expanded items for the current intermediate proxy
   //
   void refreshExpandedItems();
+  void selectModFolder(const QString& id);
+  void moveModFolder(const QString& id, int priority);
+  void showModFolderInformation(const QString& id);
+  void showModFolderMenu(const QModelIndex& index, const QPoint& pos);
+  QAbstractItemModel* separatorStateModel() const;
 
   // refresh the group-by proxy, if the index is -1 will refresh the
   // current one (e.g. when changing the sort column)
@@ -328,6 +339,7 @@ public:  // member variables
 
   ModListSortProxy* m_sortProxy;
   ModListByPriorityProxy* m_byPriorityProxy;
+  ModListFolderProxy* m_folderProxy;
   QtGroupingProxy* m_byCategoryProxy;
   QtGroupingProxy* m_byNexusIdProxy;
 
@@ -342,7 +354,8 @@ public:  // member variables
   MarkerInfos m_markers;
   ViewMarkingScrollBar* m_scrollbar;
 
-  bool m_inDragMoveEvent = false;
+  bool m_inDragMoveEvent          = false;
+  bool m_restoringFolderExpansion = false;
 
   // replace the auto-expand timer from QTreeView to avoid
   // auto-collapsing

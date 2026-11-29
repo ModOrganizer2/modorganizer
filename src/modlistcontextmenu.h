@@ -23,6 +23,7 @@ public:
 
 protected:
   friend class ModListContextMenu;
+  friend class ModListView;
 
   // populate the menu
   void populate(OrganizerCore& core, ModListView* view, const QModelIndex& index);

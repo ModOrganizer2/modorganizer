@@ -153,7 +153,7 @@ void QtGroupingProxy::buildTree()
   beginResetModel();
 
   m_groupMap.clear();
-  // don't clear the data maps since most of it will probably be needed again.
+  m_groupMaps.clear();
   m_parentCreateList.clear();
 
   int max = sourceModel()->rowCount(m_rootNode);

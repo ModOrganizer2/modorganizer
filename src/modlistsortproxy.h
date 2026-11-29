@@ -70,6 +70,7 @@ public:
   explicit ModListSortProxy(Profile* profile, OrganizerCore* organizer);
 
   void setProfile(Profile* profile);
+  void sort(int column, Qt::SortOrder order = Qt::AscendingOrder) override;
 
   bool canDropMimeData(const QMimeData* data, Qt::DropAction action, int row,
                        int column, const QModelIndex& parent) const override;
@@ -122,6 +123,7 @@ signals:
 
   void filterActive(bool active);
   void filterInvalidated();
+  void sortChanged();
 
 protected:
   virtual bool lessThan(const QModelIndex& left, const QModelIndex& right) const;
