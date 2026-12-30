@@ -639,6 +639,8 @@ void Loot::processStdout(const std::string& lootOut)
     }
 
     const std::string_view line(m_outputBuffer.c_str() + start, newline - start);
+    start = newline + 1;
+
     const auto m = lootcli::parseMessage(line);
 
     if (m.type == lootcli::MessageType::None) {
@@ -647,8 +649,6 @@ void Loot::processStdout(const std::string& lootOut)
     }
 
     processMessage(m);
-
-    start = newline + 1;
   }
 
   m_outputBuffer.erase(0, start);
