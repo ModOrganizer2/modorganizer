@@ -66,6 +66,10 @@ public:
     QString lootcliVersion;
     QString lootVersion;
 
+    // false when lootcli could not download the masterlist and used the existing one,
+    // or when it was told not to update it
+    bool masterlistUpdated = false;
+
     QString toMarkdown() const;
   };
 
@@ -141,6 +145,8 @@ private:
   std::vector<QString> reportStringArray(const QJsonArray& array) const;
 };
 
-bool runLoot(QWidget* parent, OrganizerCore& core, bool didUpdateMasterList);
+// the masterlist is not updated if didUpdateMasterList is true; sets it to true if the
+// masterlist was updated
+bool runLoot(QWidget* parent, OrganizerCore& core, bool& didUpdateMasterList);
 
 #endif  // MODORGANIZER_LOOT_H
