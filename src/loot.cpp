@@ -639,6 +639,8 @@ void Loot::processStdout(const std::string& lootOut)
     }
 
     const std::string_view line(m_outputBuffer.c_str() + start, newline - start);
+    start = newline + 1;
+
     const auto m = lootcli::parseMessage(line);
 
     if (m.type == lootcli::MessageType::None) {
@@ -647,8 +649,6 @@ void Loot::processStdout(const std::string& lootOut)
     }
 
     processMessage(m);
-
-    start = newline + 1;
   }
 
   m_outputBuffer.erase(0, start);
@@ -858,6 +858,10 @@ Loot::Stats Loot::reportStats(const QJsonObject& stats) const
   s.lootcliVersion = getWarn<QString>(stats, "lootcliVersion");
   s.lootVersion    = getWarn<QString>(stats, "lootVersion");
 
+  // older versions of lootcli don't report this, but they don't sort if the update
+  // fails
+  s.masterlistUpdated = getOpt(stats, "masterlistUpdated", true);
+
   return s;
 }
 
@@ -957,7 +961,7 @@ std::vector<QString> Loot::reportStringArray(const QJsonArray& array) const
   return v;
 }
 
-bool runLoot(QWidget* parent, OrganizerCore& core, bool didUpdateMasterList)
+bool runLoot(QWidget* parent, OrganizerCore& core, bool& didUpdateMasterList)
 {
   core.savePluginList();
 
@@ -970,6 +974,10 @@ bool runLoot(QWidget* parent, OrganizerCore& core, bool didUpdateMasterList)
     }
 
     dialog.exec();
+
+    if (loot.report().stats.masterlistUpdated) {
+      didUpdateMasterList = true;
+    }
 
     return dialog.result();
   } catch (const UsvfsConnectorException& e) {

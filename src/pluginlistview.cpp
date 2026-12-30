@@ -201,12 +201,12 @@ void PluginListView::onSortButtonClicked()
   });
 
   // don't try to update the master list in offline mode
-  const bool didUpdateMasterList = offline ? true : m_didUpdateMasterList;
+  bool didUpdateMasterList = offline ? true : m_didUpdateMasterList;
 
   if (runLoot(topLevelWidget(), *m_core, didUpdateMasterList)) {
     // don't assume the master list was updated in offline mode
     if (!offline) {
-      m_didUpdateMasterList = true;
+      m_didUpdateMasterList = didUpdateMasterList;
     }
 
     m_core->refreshESPList(false);

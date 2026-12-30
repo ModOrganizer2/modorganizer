@@ -199,7 +199,7 @@ QString UnmanagedModName()
   return QObject::tr("<Unmanaged>");
 }
 
-bool runLoot(QWidget* parent, OrganizerCore& core, bool didUpdateMasterList);
+bool runLoot(QWidget* parent, OrganizerCore& core, bool& didUpdateMasterList);
 
 void setFilterShortcuts(QWidget* widget, QLineEdit* edit)
 {
